@@ -48,8 +48,10 @@ import base64
 import copy
 import hashlib
 import json
+import logging
 import math
 import os
+import tempfile
 import threading
 import unicodedata
 from contextlib import contextmanager
@@ -61,6 +63,9 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional
 
 from app.parser import frontmatter as fm_mod
 from app.paths import PathError, validate_relative
+from app.vault.filelock import LockTimeout, vault_lock
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------- 常量
 MANAGED_PREFIX = "kwey_"
@@ -453,18 +458,21 @@ def _now_iso() -> str:
 class ProvenanceStore:
     """``.kwey/provenance.json``：本机基线与有限事件保留。
 
-    - 原子保存：临时文件 + ``os.replace``；
+    - 原子保存：临时文件（唯一名，避免多进程撞名）+ ``os.replace``；
     - 基线按插入顺序有限保留，超限淘汰最旧项（被删基线自然降级 unknown）；
     - 事件只记 actor/path/hash/时间/动作，不保存正文与 provider prompt；
-    - 线程内用 RLock 串行化，每次写入后立即落盘；
-    - 同库多进程（桌面 UI + MCP stdio）共享此文件：读前按 mtime/size 检测外部
-      改写并重读，避免把另一进程写入的 Agent 基线当成「来源未知」或覆盖掉。
+    - 线程内用 RLock 串行化，跨进程用 ``.kwey/provenance.json.lock`` 独占锁；
+      写入在锁内强制从磁盘重读（mtime/size 只是无锁读时的廉价第一道闸），
+      因此「桌面 UI + MCP stdio」同时写不会互相覆盖；
+    - 拿锁失败重试一次，仍失败则记日志后降级为无锁写入（原子替换仍生效，
+      保证文件不会半写；只牺牲并发下的更新合并）。
     """
 
     STORE_VERSION = 1
     FILENAME = "provenance.json"
     DEFAULT_MAX_BASELINES = 2000
     DEFAULT_MAX_EVENTS = 200
+    LOCK_TIMEOUT = 5.0
 
     def __init__(
         self,
@@ -522,12 +530,46 @@ class ProvenanceStore:
         return data
 
     def _save_locked(self) -> None:
+        """落盘：唯一临时文件 + fsync + 原子替换，永不留下半写文件。"""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(self._data, ensure_ascii=False, indent=2) + "\n"
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, self.path)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".provenance-", suffix=".tmp", dir=str(self.path.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, self.path)
+        finally:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
         self._sig = self._file_sig()
+
+    @contextmanager
+    def _cross_process_lock(self) -> Iterator[None]:
+        """写事务的跨进程锁：超时重试一次，再失败降级（只记日志）。"""
+        try:
+            with vault_lock(self.path, timeout=self.LOCK_TIMEOUT):
+                yield
+            return
+        except LockTimeout:
+            logger.warning("provenance 等锁超时，重试一次", exc_info=True)
+        try:
+            with vault_lock(self.path, timeout=self.LOCK_TIMEOUT):
+                yield
+        except LockTimeout:
+            logger.warning("provenance 等锁仍超时，降级为无锁写入", exc_info=True)
+            yield
+
+    def _refresh_locked(self) -> None:
+        """持锁后丢弃内存缓存，确保读到其他进程最近一次提交。"""
+        self._data = None
+        self._sig = None
+        self._load_locked()
 
     def reload(self) -> None:
         """丢弃内存态并从磁盘重读（切库/外部清理后调用）。"""
@@ -596,46 +638,49 @@ class ProvenanceStore:
         rel = self._normalize_path(path)
         ctx = actor or UNKNOWN_ACTOR
         with self._lock:
-            data = self._load_locked()
-            previous = data["baselines"].get(rel)
-            previous = previous if isinstance(previous, dict) else {}
+            with self._cross_process_lock():
+                # 锁内强制重读：mtime/size 只是无锁读的廉价闸门，不能作为写依据。
+                self._refresh_locked()
+                data = self._load_locked()
+                previous = data["baselines"].get(rel)
+                previous = previous if isinstance(previous, dict) else {}
 
-            generated_value = (
-                bool(generated)
-                or ctx.is_agent
-                or _as_bool(previous.get("generated"))
-            )
-            version = PAYLOAD_SERIALIZATION_VERSION
-            entry: Dict[str, Any] = {
-                "path": rel,
-                "raw_hash": raw_hash(raw),
-                "payload_hash": payload_hash(raw, version=version),
-                "payload_version": version,
-                "writer_kind": ctx.kind,
-                "last_writer": ctx.display_name,
-                "origin": ctx.origin,
-                "run_id": ctx.run_id,
-                "generated": generated_value,
-                "recorded_at": _now_iso(),
-                "action": action,
-                "reviewed_at": previous.get("reviewed_at"),
-                "reviewed_hash": previous.get("reviewed_hash"),
-                "reviewed_version": previous.get("reviewed_version"),
-            }
-            data["baselines"][rel] = entry
-            self._append_event_locked({
-                "action": action,
-                "path": rel,
-                "at": entry["recorded_at"],
-                "raw_hash": entry["raw_hash"],
-                "payload_hash": entry["payload_hash"],
-                "writer_kind": ctx.kind,
-                "last_writer": ctx.display_name,
-                "run_id": ctx.run_id,
-            })
-            self._evict_baselines_locked()
-            self._save_locked()
-            return copy.deepcopy(entry)
+                generated_value = (
+                    bool(generated)
+                    or ctx.is_agent
+                    or _as_bool(previous.get("generated"))
+                )
+                version = PAYLOAD_SERIALIZATION_VERSION
+                entry: Dict[str, Any] = {
+                    "path": rel,
+                    "raw_hash": raw_hash(raw),
+                    "payload_hash": payload_hash(raw, version=version),
+                    "payload_version": version,
+                    "writer_kind": ctx.kind,
+                    "last_writer": ctx.display_name,
+                    "origin": ctx.origin,
+                    "run_id": ctx.run_id,
+                    "generated": generated_value,
+                    "recorded_at": _now_iso(),
+                    "action": action,
+                    "reviewed_at": previous.get("reviewed_at"),
+                    "reviewed_hash": previous.get("reviewed_hash"),
+                    "reviewed_version": previous.get("reviewed_version"),
+                }
+                data["baselines"][rel] = entry
+                self._append_event_locked({
+                    "action": action,
+                    "path": rel,
+                    "at": entry["recorded_at"],
+                    "raw_hash": entry["raw_hash"],
+                    "payload_hash": entry["payload_hash"],
+                    "writer_kind": ctx.kind,
+                    "last_writer": ctx.display_name,
+                    "run_id": ctx.run_id,
+                })
+                self._evict_baselines_locked()
+                self._save_locked()
+                return copy.deepcopy(entry)
 
     def record_write_bytes(
         self,
@@ -654,45 +699,47 @@ class ProvenanceStore:
         rel = self._normalize_path(path)
         ctx = actor or UNKNOWN_ACTOR
         with self._lock:
-            data_store = self._load_locked()
-            previous = data_store["baselines"].get(rel)
-            previous = previous if isinstance(previous, dict) else {}
-            generated_value = (
-                bool(generated) or ctx.is_agent or _as_bool(previous.get("generated"))
-            )
-            digest = raw_bytes_hash(data)
-            version = PAYLOAD_SERIALIZATION_VERSION
-            entry: Dict[str, Any] = {
-                "path": rel,
-                "raw_hash": digest,
-                "payload_hash": digest,
-                "payload_version": version,
-                "hash_kind": "bytes",
-                "writer_kind": ctx.kind,
-                "last_writer": ctx.display_name,
-                "origin": ctx.origin,
-                "run_id": ctx.run_id,
-                "generated": generated_value,
-                "recorded_at": _now_iso(),
-                "action": action,
-                "reviewed_at": None,
-                "reviewed_hash": None,
-                "reviewed_version": None,
-            }
-            data_store["baselines"][rel] = entry
-            self._append_event_locked({
-                "action": action,
-                "path": rel,
-                "at": entry["recorded_at"],
-                "raw_hash": digest,
-                "payload_hash": digest,
-                "writer_kind": ctx.kind,
-                "last_writer": ctx.display_name,
-                "run_id": ctx.run_id,
-            })
-            self._evict_baselines_locked()
-            self._save_locked()
-            return copy.deepcopy(entry)
+            with self._cross_process_lock():
+                self._refresh_locked()
+                data_store = self._load_locked()
+                previous = data_store["baselines"].get(rel)
+                previous = previous if isinstance(previous, dict) else {}
+                generated_value = (
+                    bool(generated) or ctx.is_agent or _as_bool(previous.get("generated"))
+                )
+                digest = raw_bytes_hash(data)
+                version = PAYLOAD_SERIALIZATION_VERSION
+                entry: Dict[str, Any] = {
+                    "path": rel,
+                    "raw_hash": digest,
+                    "payload_hash": digest,
+                    "payload_version": version,
+                    "hash_kind": "bytes",
+                    "writer_kind": ctx.kind,
+                    "last_writer": ctx.display_name,
+                    "origin": ctx.origin,
+                    "run_id": ctx.run_id,
+                    "generated": generated_value,
+                    "recorded_at": _now_iso(),
+                    "action": action,
+                    "reviewed_at": None,
+                    "reviewed_hash": None,
+                    "reviewed_version": None,
+                }
+                data_store["baselines"][rel] = entry
+                self._append_event_locked({
+                    "action": action,
+                    "path": rel,
+                    "at": entry["recorded_at"],
+                    "raw_hash": digest,
+                    "payload_hash": digest,
+                    "writer_kind": ctx.kind,
+                    "last_writer": ctx.display_name,
+                    "run_id": ctx.run_id,
+                })
+                self._evict_baselines_locked()
+                self._save_locked()
+                return copy.deepcopy(entry)
 
     def record_review(
         self,
@@ -721,45 +768,49 @@ class ProvenanceStore:
         if digest is None:
             raise ValueError("reviewed_hash 不能为空")
         with self._lock:
-            data = self._load_locked()
-            entry = data["baselines"].get(rel)
-            if not isinstance(entry, dict):
-                return False
-            entry["reviewed_at"] = reviewed_at or _now_iso()
-            entry["reviewed_hash"] = digest
-            entry["reviewed_version"] = version
-            if raw is not None:
-                entry["payload_version"] = version
-                entry["raw_hash"] = raw_hash(raw)
-                entry["payload_hash"] = payload_hash(raw, version=version)
-            self._append_event_locked({
-                "action": "review",
-                "path": rel,
-                "at": entry["reviewed_at"],
-                "raw_hash": entry.get("raw_hash"),
-                "payload_hash": digest,
-                "writer_kind": entry.get("writer_kind"),
-                "last_writer": entry.get("last_writer"),
-                "run_id": entry.get("run_id"),
-            })
-            self._save_locked()
-            return True
+            with self._cross_process_lock():
+                self._refresh_locked()
+                data = self._load_locked()
+                entry = data["baselines"].get(rel)
+                if not isinstance(entry, dict):
+                    return False
+                entry["reviewed_at"] = reviewed_at or _now_iso()
+                entry["reviewed_hash"] = digest
+                entry["reviewed_version"] = version
+                if raw is not None:
+                    entry["payload_version"] = version
+                    entry["raw_hash"] = raw_hash(raw)
+                    entry["payload_hash"] = payload_hash(raw, version=version)
+                self._append_event_locked({
+                    "action": "review",
+                    "path": rel,
+                    "at": entry["reviewed_at"],
+                    "raw_hash": entry.get("raw_hash"),
+                    "payload_hash": digest,
+                    "writer_kind": entry.get("writer_kind"),
+                    "last_writer": entry.get("last_writer"),
+                    "run_id": entry.get("run_id"),
+                })
+                self._save_locked()
+                return True
 
     def delete_baseline(self, path: str) -> bool:
         """删除基线；之后该笔记的派生状态一律降级 ``unknown``（不是 human）。"""
         rel = self._normalize_path(path)
         with self._lock:
-            data = self._load_locked()
-            if rel not in data["baselines"]:
-                return False
-            data["baselines"].pop(rel, None)
-            self._append_event_locked({
-                "action": "delete_baseline",
-                "path": rel,
-                "at": _now_iso(),
-            })
-            self._save_locked()
-            return True
+            with self._cross_process_lock():
+                self._refresh_locked()
+                data = self._load_locked()
+                if rel not in data["baselines"]:
+                    return False
+                data["baselines"].pop(rel, None)
+                self._append_event_locked({
+                    "action": "delete_baseline",
+                    "path": rel,
+                    "at": _now_iso(),
+                })
+                self._save_locked()
+                return True
 
     def detect_external(self, path: str, raw: str) -> bool:
         """有基线且当前原始 hash 不同 → 外部/绕写变化。"""
@@ -773,25 +824,27 @@ class ProvenanceStore:
         """只记一条外部变化事件，不覆盖基线（状态继续保持 external_changed）。"""
         rel = self._normalize_path(path)
         with self._lock:
-            entry = self._load_locked()["baselines"].get(rel)
-            if not isinstance(entry, dict):
-                return False
-            expected = _as_hash(entry.get("raw_hash"))
-            current = raw_hash(raw)
-            if expected is None or expected == current:
-                return False
-            self._append_event_locked({
-                "action": "external_changed",
-                "path": rel,
-                "at": _now_iso(),
-                "raw_hash": current,
-                "payload_hash": payload_hash(raw),
-                "writer_kind": "unknown",
-                "last_writer": "",
-                "run_id": None,
-            })
-            self._save_locked()
-            return True
+            with self._cross_process_lock():
+                self._refresh_locked()
+                entry = self._load_locked()["baselines"].get(rel)
+                if not isinstance(entry, dict):
+                    return False
+                expected = _as_hash(entry.get("raw_hash"))
+                current = raw_hash(raw)
+                if expected is None or expected == current:
+                    return False
+                self._append_event_locked({
+                    "action": "external_changed",
+                    "path": rel,
+                    "at": _now_iso(),
+                    "raw_hash": current,
+                    "payload_hash": payload_hash(raw),
+                    "writer_kind": "unknown",
+                    "last_writer": "",
+                    "run_id": None,
+                })
+                self._save_locked()
+                return True
 
 
 __all__ = [
