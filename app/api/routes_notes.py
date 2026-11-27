@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import mimetypes
+from html import escape
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
@@ -17,6 +18,9 @@ from app.vault.provenance import LOCAL_UI_ACTOR
 router = APIRouter(prefix="/api", tags=["notes"])
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico", ".avif"}
+
+#: 嵌入最大嵌套层级；服务端与前端（static/js/preview.js）保持一致。
+MAX_EMBED_DEPTH = 3
 
 
 @router.get("/note")
@@ -50,16 +54,20 @@ async def update_note(req: NoteUpdateRequest):
 @router.delete("/note")
 async def delete_note(path: str):
     vault = deps.require_vault()
-    trash_path = vault.delete_note(path)
+    trash_path = vault.delete_note(path, actor=LOCAL_UI_ACTOR)
     return {"code": 0, "data": {"trash_path": trash_path}, "message": "ok"}
 
 
 @router.get("/note/resolve")
-async def resolve_note(target: str):
-    """wikilink 目标解析；不存在时 exists=false（前端提示创建）。"""
+async def resolve_note(target: str, source: Optional[str] = None):
+    """wikilink 目标解析；不存在时 exists=false（前端提示创建）。
+
+    ``source`` 为发起解析的笔记路径：提供后按「精确路径 → 同目录 → 全库唯一名」
+    解析（AGENTS.md §2）；缺省保持旧的全局解析行为。
+    """
     linkgraph = deps.require_linkgraph()
     db = deps.require_db()
-    resolved = linkgraph.resolve(target)
+    resolved = linkgraph.resolve(target, source)
     if resolved is None:
         return {"code": 0, "data": {"exists": False, "path": None, "title": target}, "message": "ok"}
     note = db.get_note(resolved)
@@ -71,51 +79,70 @@ async def resolve_note(target: str):
     }
 
 
+def _resolver():
+    """wikilink 解析回调：把 source（源笔记路径）原样交给 LinkGraph。"""
+    linkgraph = deps.require_linkgraph()
+    return lambda target, src=None: linkgraph.resolve(target, src)
+
+
 @router.get("/note/render")
-async def render_note(path: str):
+async def render_note(path: str, source: Optional[str] = None):
     """服务端 markdown-it 渲染（预览兜底）：wikilink/嵌入/标签/图片路径已处理。"""
     vault = deps.require_vault()
-    linkgraph = deps.require_linkgraph()
     doc = vault.read_note(path)
-    resolver = lambda target, source=None: linkgraph.resolve(target)  # noqa: E731
-    html = render_markdown(doc["content"], resolve=resolver)
+    html = render_markdown(
+        doc["content"], resolve=_resolver(), source=source or doc["path"]
+    )
     return {"code": 0, "data": {"html": html, "path": doc["path"], "title": doc["title"]}, "message": "ok"}
 
 
 @router.post("/note/render")
-async def render_note_content(req: RenderRequest):
+async def render_note_content(req: RenderRequest, source: Optional[str] = None):
     """实时预览：渲染编辑器当前正文（未落盘），不改动磁盘内容。"""
     vault = deps.require_vault()
-    linkgraph = deps.require_linkgraph()
     doc = vault.read_note(req.path)
     content = doc["content"] if req.content is None else req.content
-    resolver = lambda target, source=None: linkgraph.resolve(target)  # noqa: E731
-    html = render_markdown(content, resolve=resolver)
+    html = render_markdown(content, resolve=_resolver(), source=source or doc["path"])
     return {"code": 0, "data": {"html": html, "path": doc["path"], "title": doc["title"]}, "message": "ok"}
 
 
 @router.get("/note/embed")
-async def embed_note(path: str):
-    """![[嵌入]] 内容块：md 渲染正文；图片直出 <img>；其他文件给链接。"""
+async def embed_note(path: str, depth: int = 0, source: Optional[str] = None):
+    """![[嵌入]] 内容块：md 渲染正文；图片直出 <img>；其他文件给链接。
+
+    ``depth`` 为当前嵌入层级（根笔记 0）；超过 ``MAX_EMBED_DEPTH`` 直接返回
+    非递归占位，防止客户端构造无限嵌套请求。
+    """
     vault = deps.require_vault()
-    linkgraph = deps.require_linkgraph()
     rel = normalize_rel(path)
+    if depth > MAX_EMBED_DEPTH:
+        html = '<div class="kwey-embed kwey-embed--missing">… 嵌套层级过深</div>'
+        return {"code": 0, "data": {"html": html, "exists": True}, "message": "ok"}
+
     abs_path = vault.paths.to_abs(rel)
     if not abs_path.is_file():
-        html = f'<div class="kwey-embed kwey-embed--missing">未找到嵌入目标: {rel}</div>'
+        html = (
+            '<div class="kwey-embed kwey-embed--missing">'
+            f"未找到嵌入目标: {escape(rel)}</div>"
+        )
         return {"code": 0, "data": {"html": html, "exists": False}, "message": "ok"}
 
     suffix = abs_path.suffix.lower()
     if suffix in IMAGE_EXTS:
-        html = f'<img class="kwey-embed-image" src="/file/{rel}" alt="{rel}"/>'
+        html = (
+            f'<img class="kwey-embed-image" src="/file/{escape(rel, quote=True)}"'
+            f' alt="{escape(rel, quote=True)}"/>'
+        )
     elif suffix in {".md", ".markdown"}:
         doc = vault.read_note(rel)
-        resolver = lambda target, source=None: linkgraph.resolve(target)  # noqa: E731
-        html = render_markdown(doc["content"], resolve=resolver)
+        html = render_markdown(
+            doc["content"], resolve=_resolver(), source=source or rel
+        )
     else:
         media = mimetypes.guess_type(abs_path.name)[0] or "application/octet-stream"
         html = (
-            f'<a class="kwey-embed-file" href="/file/{rel}" data-type="{media}">{rel}</a>'
+            f'<a class="kwey-embed-file" href="/file/{escape(rel, quote=True)}"'
+            f' data-type="{media}">{escape(rel)}</a>'
         )
     return {"code": 0, "data": {"html": html, "exists": True}, "message": "ok"}
 

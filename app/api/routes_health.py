@@ -61,7 +61,7 @@ async def fix(req: FixRequest):
     if action == "trash":
         for path in paths:
             try:
-                vault.delete_note(path)
+                vault.delete_note(path, actor=HEALTH_ACTOR)
                 fixed.append(path)
             except Exception as exc:  # noqa: BLE001
                 errors.append({"path": path, "error": str(exc)})

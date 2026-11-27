@@ -46,7 +46,9 @@ def _split_code_spans(line: str) -> list:
     return segments or [(line, False)]
 
 
-def _preprocess(body: str, resolve: Optional[_RESOLVER]) -> str:
+def _preprocess(
+    body: str, resolve: Optional[_RESOLVER], source: Optional[str] = None
+) -> str:
     """wikilink/嵌入/标签 → 内联 HTML 片段。"""
     out_lines = []
     fence = None
@@ -69,21 +71,23 @@ def _preprocess(body: str, resolve: Optional[_RESOLVER]) -> str:
             if is_code:
                 rendered_segments.append(seg)
                 continue
-            seg = _replace_wikilinks(seg, resolve)
+            seg = _replace_wikilinks(seg, resolve, source)
             seg = _replace_tags(seg)
             rendered_segments.append(seg)
         out_lines.append("".join(rendered_segments))
     return "\n".join(out_lines)
 
 
-def _replace_wikilinks(text: str, resolve: Optional[_RESOLVER]) -> str:
+def _replace_wikilinks(
+    text: str, resolve: Optional[_RESOLVER], source: Optional[str] = None
+) -> str:
     def _sub(m: re.Match) -> str:
         embed_flag, inner = m.group(1), m.group(2)
         target_raw, alias = parse_wikilink_text(inner)
         target, _anchor = split_anchor(target_raw)
         if not target:
             return m.group(0)
-        exists = 1 if (resolve and resolve(target, None)) else 0
+        exists = 1 if (resolve and resolve(target, source)) else 0
         display = escape(alias or target_raw)
         if embed_flag:
             return (
@@ -131,6 +135,7 @@ def render_markdown(
     body: str,
     resolve: Optional[_RESOLVER] = None,
     with_tags: bool = True,
+    source: Optional[str] = None,
 ) -> str:
     """Markdown 正文 → HTML（wikilink/嵌入/标签已渲染为可交互元素）。
 
@@ -139,8 +144,9 @@ def render_markdown(
         resolve: 可选解析回调 (target, source_path) -> vault 相对路径或 None，
                  用于标记断链（data-exists）。服务端渲染兜底时由调用方传入。
         with_tags: 是否渲染行内标签 span。
+        source: 发起解析的源笔记路径；用于「同目录优先」解析（缺省 None 保持旧行为）。
     """
-    processed = _preprocess(body, resolve)
+    processed = _preprocess(body, resolve, source)
     if not with_tags:
         # 已在上面统一处理；此参数预留（M3 大纲等场景可关闭标签渲染）
         pass

@@ -5,7 +5,7 @@
 
 import { api } from './api.js';
 import { state } from './state.js';
-import { basename, stripMd } from './utils.js';
+import { shortestDisambiguatingPath } from './link-hint.js';
 
 const VENDOR = '/static/vendor/codemirror/';
 const MODE_SCRIPTS = [
@@ -66,12 +66,16 @@ export async function createEditor(container, onInput) {
   let destroyed = false;
   const taCursorHandlers = [];
 
-  // [[ 补全提示：每实例独立，避免两屏互相抢提示框
+  // [[ 双链 / #tag 补全提示：每实例独立，避免两屏互相抢提示框
   let hintEl = null;
   let hintItems = [];
   let hintIndex = 0;
   let hintStart = null;
   let hintTimer = null;
+  let hintMode = 'link';
+  let hintAllPaths = [];
+  let tagNames = null;
+  let tagLoading = null;
 
   const emitInput = () => {
     if (!suppressInput && !destroyed && onInput) onInput(handle.getValue());
@@ -101,38 +105,90 @@ export async function createEditor(container, onInput) {
     return Math.abs((ta.selectionEnd ?? 0) - (ta.selectionStart ?? 0));
   }
 
-  /* ---------------- [[ 双链补全（仅 CodeMirror 模式） ---------------- */
+  /* ---------------- [[ 双链 / #tag 补全（仅 CodeMirror 模式） ---------------- */
+  function scheduleHints(run, wait) {
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(run, wait);
+  }
+
   function detectHint() {
+    if (!cm || destroyed) return;
     const cur = cm.getCursor();
     const before = cm.getLine(cur.line).slice(0, cur.ch);
-    const m = /\[\[([^\]\n|]*)$/.exec(before);
-    if (!m) { hideHint(); return; }
-    hintStart = { line: cur.line, ch: cur.ch - m[0].length };
-    const query = m[1];
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => fetchHints(query), 140);
+    const link = /\[\[([^\]\n|]*)$/.exec(before);
+    if (link) {
+      hintMode = 'link';
+      hintStart = { line: cur.line, ch: cur.ch - link[0].length };
+      const query = link[1];
+      scheduleHints(() => fetchHints(query), 140);
+      return;
+    }
+    const tag = /(?:^|[\s(（\[【])#([\w\u4e00-\u9fff-]*(?:\/[\w\u4e00-\u9fff-]*)*)$/u.exec(before);
+    if (tag && tag[1]) {
+      hintMode = 'tag';
+      hintStart = { line: cur.line, ch: cur.ch - tag[1].length - 1 };
+      const query = tag[1];
+      scheduleHints(() => fetchTagHints(query), 80);
+      return;
+    }
+    hideHint();
   }
 
   async function fetchHints(query) {
     try {
-      const data = await api.get('/api/search', { q: query ? `file:${query}` : '', limit: 8 });
-      showHint(data.hits || []);
+      const data = await api.get('/api/search', { q: query ? `file:${query}` : '', limit: 50 });
+      if (hintMode !== 'link') return;
+      const notes = (data.hits || []).filter((hit) => hit.kind !== 'attachment');
+      hintAllPaths = notes.map((hit) => hit.path).filter(Boolean);
+      const items = notes.slice(0, 8).map((hit) => {
+        const label = shortestDisambiguatingPath(hit.path, hintAllPaths);
+        return { label, meta: hit.path, insert: `[[${label}]]` };
+      });
+      showHint(items);
     } catch { hideHint(); }
   }
 
-  function showHint(hits) {
-    hideHint();
-    if (!hits.length || !cm || destroyed) return;
-    hintItems = hits;
+  function flattenTags(nodes, out = []) {
+    for (const node of nodes || []) {
+      if (!node || !node.name) continue;
+      out.push(node.name);
+      flattenTags(node.children, out);
+    }
+    return out;
+  }
+
+  async function fetchTagHints(query) {
+    try {
+      if (!tagNames) {
+        if (!tagLoading) tagLoading = api.get('/api/tags');
+        tagNames = flattenTags(await tagLoading);
+      }
+      if (hintMode !== 'tag') return;
+      const q = String(query || '').toLowerCase();
+      const items = tagNames
+        .filter((tag) => tag.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((tag) => ({ label: `#${tag}`, meta: '', insert: `#${tag} ` }));
+      showHint(items);
+    } catch {
+      tagLoading = null;
+      hideHint();
+    }
+  }
+
+  function showHint(items) {
+    clearHintDom();
+    if (!items.length || !cm || destroyed) { hideHint(); return; }
+    hintItems = items;
     hintIndex = 0;
     const coords = cm.cursorCoords(true, 'page');
     hintEl = document.createElement('div');
     hintEl.className = 'link-hint';
     hintEl.style.left = `${Math.min(coords.left, window.innerWidth - 290)}px`;
     hintEl.style.top = `${coords.bottom + 4}px`;
-    hintEl.innerHTML = hintItems.map((hit, i) => `
+    hintEl.innerHTML = hintItems.map((item, i) => `
       <div class="link-hint__item${i === 0 ? ' link-hint__item--active' : ''}" data-i="${i}">
-        ${escapeText(stripMd(basename(hit.path)))} <span class="panel-list__meta">${escapeText(hit.path)}</span>
+        ${escapeText(item.label)}${item.meta ? ` <span class="panel-list__meta">${escapeText(item.meta)}</span>` : ''}
       </div>`).join('');
     hintEl.querySelectorAll('.link-hint__item').forEach((el) => {
       el.addEventListener('mousedown', (e) => { e.preventDefault(); hintIndex = Number(el.dataset.i); applyHint(); });
@@ -153,17 +209,21 @@ export async function createEditor(container, onInput) {
     const hit = hintItems[hintIndex];
     const cur = cm.getCursor();
     if (!hit || cur.line !== hintStart.line || cur.ch < hintStart.ch) { hideHint(); return; }
-    const label = stripMd(basename(hit.path));
-    cm.replaceRange(`[[${label}]]`, hintStart, cur);
+    cm.replaceRange(hit.insert, hintStart, cur);
     hideHint();
     cm.focus();
   }
 
-  function hideHint() {
+  function clearHintDom() {
     clearTimeout(hintTimer);
     if (hintEl) { hintEl.remove(); hintEl = null; }
+  }
+
+  function hideHint() {
+    clearHintDom();
     hintItems = [];
     hintStart = null;
+    hintMode = 'link';
   }
 
   const handle = {

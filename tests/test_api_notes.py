@@ -2,6 +2,18 @@
 
 from __future__ import annotations
 
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.agent import journal
+from app.api.routes_notes import MAX_EMBED_DEPTH
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
 
 def _body(resp):
     assert resp.status_code == 200, resp.text
@@ -110,6 +122,94 @@ class TestFiles:
         assert resp.status_code == 409  # 非空目录未确认
         data = _body(client.delete("/api/files/dir", params={"path": "notes/工作", "confirm": 1}))["data"]
         assert data["trash_path"].startswith(".trash/")
+
+
+class TestWikilinkSourceAndEmbedGuard:
+    def test_resolve_source_prefers_same_folder(self, client):
+        _body(client.post("/api/note", json={"path": "notes/a/dup.md", "content": "# A"}))
+        _body(client.post("/api/note", json={"path": "notes/b/dup.md", "content": "# B"}))
+        _body(client.post("/api/note", json={"path": "notes/b/x.md", "content": "[[dup]]"}))
+
+        with_source = _body(client.get(
+            "/api/note/resolve", params={"target": "dup", "source": "notes/b/x.md"}
+        ))["data"]
+        assert with_source["exists"] is True
+        assert with_source["path"] == "notes/b/dup.md"
+
+        # 缺省 source 保持旧的全局 basename 解析（排序靠前者）。
+        global_hit = _body(client.get("/api/note/resolve", params={"target": "dup"}))["data"]
+        assert global_hit["path"] == "notes/a/dup.md"
+
+    def test_embed_cycle_depth_bounded(self, client):
+        _body(client.post("/api/note", json={"path": "a.md", "content": "![[b]]"}))
+        _body(client.post("/api/note", json={"path": "b.md", "content": "![[a]]"}))
+
+        path = "a.md"
+        depth = 0
+        while True:
+            data = _body(client.get(
+                "/api/note/embed", params={"path": path, "depth": depth, "source": path}
+            ))["data"]
+            if "嵌套层级过深" in data["html"]:
+                break
+            assert depth <= MAX_EMBED_DEPTH
+            match = re.search(r'class="kwey-embed[^"]*"\s+data-target="([^"]+)"', data["html"])
+            assert match, data["html"]
+            resolved = _body(client.get(
+                "/api/note/resolve", params={"target": match.group(1), "source": path}
+            ))["data"]
+            assert resolved["exists"] is True
+            path = resolved["path"]
+            depth += 1
+            assert depth <= MAX_EMBED_DEPTH + 1
+
+        # 第 MAX_EMBED_DEPTH + 1 层返回占位（不递归、不抛错）。
+        assert depth == MAX_EMBED_DEPTH + 1
+        assert data["exists"] is True
+
+        # 直接构造超深请求也不 500/不递归。
+        direct = _body(client.get(
+            "/api/note/embed", params={"path": "a.md", "depth": 999}
+        ))["data"]
+        assert "嵌套层级过深" in direct["html"]
+
+    def test_ui_delete_journals_local_ui(self, client, vault_dir):
+        _body(client.post("/api/note", json={"path": "notes/待删.md", "content": "# 待删"}))
+        payload = _body(client.delete("/api/note", params={"path": "notes/待删.md"}))
+        assert payload["data"]["trash_path"].startswith(".trash/")
+
+        entries = journal.recent(vault_dir, limit=10)
+        assert any(
+            e.get("action") == "delete"
+            and e.get("name") == "local-ui"
+            and e.get("path") == "notes/待删.md"
+            for e in entries
+        )
+
+    def test_shortest_disambiguating_path_helper(self, tmp_path):
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node 不可用，跳过 JS 纯函数单测")
+
+        module = tmp_path / "link-hint.mjs"
+        module.write_text(
+            (PROJECT_ROOT / "static" / "js" / "link-hint.js").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        check = tmp_path / "check.mjs"
+        check.write_text(
+            "import { shortestDisambiguatingPath } from './link-hint.mjs';\n"
+            "const dup = ['notes/a/dup.md', 'notes/b/dup.md'];\n"
+            "const get = shortestDisambiguatingPath('notes/b/dup.md', dup);\n"
+            "if (get !== 'notes/b/dup') { console.error('dup:', get); process.exit(1); }\n"
+            "const unique = shortestDisambiguatingPath('notes/a/solo.md', ['notes/a/solo.md']);\n"
+            "if (unique !== 'solo') { console.error('unique:', unique); process.exit(1); }\n"
+            "const root = shortestDisambiguatingPath('dup.md', ['dup.md', 'notes/b/dup.md']);\n"
+            "if (root !== 'dup') { console.error('root:', root); process.exit(1); }\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.run([node, str(check)], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
 
 
 class TestSystem:

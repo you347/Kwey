@@ -649,8 +649,12 @@ class VaultService:
             return {"new_path": new_rel, "rewritten_links": rewritten + revived}
 
     # ------------------------------------------------------------------ delete
-    def delete_note(self, rel: str) -> str:
-        """删除笔记 → 移入 .trash/（保持相对结构，重名追加序号）。返回 trash 相对路径。"""
+    def delete_note(self, rel: str, *, actor: Optional[ActorContext] = None) -> str:
+        """删除笔记 → 移入 .trash/（保持相对结构，重名追加序号）。返回 trash 相对路径。
+
+        显式传入 actor 时写一条 delete journal（UI 删除归到 local-ui）；
+        Agent 路径由 registry.invoke 统一留痕，不在此重复记录。
+        """
         with self.lock:
             rel = _validate(rel)
             abs_path = self.paths.to_abs(rel)
@@ -667,7 +671,27 @@ class VaultService:
             self.indexer.remove_note(rel, break_links=True)
             self.eventbus.publish(VaultEvent(EventType.DELETED, path=rel))
             self._auto_snapshot("delete", rel)
+            if actor is not None:
+                self._journal_delete(rel, actor)
             return trash_rel
+
+    def _journal_delete(self, rel: str, actor: ActorContext) -> None:
+        """记录删除动作（失败只记日志，绝不阻断删除）。"""
+        try:
+            from app.agent import journal
+
+            ctx = resolve_actor(actor)
+            journal.append(
+                self.paths.ensure_root(),
+                {
+                    "role": ctx.kind or "unknown",
+                    "name": ctx.display_name,
+                    "action": "delete",
+                    "path": rel,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("删除 journal 记录失败: %s", rel, exc_info=True)
 
     def delete_dir(self, rel: str, confirm: bool = False) -> str:
         """删除目录 → 整目录移入 .trash/。非空目录需 confirm=True。"""
