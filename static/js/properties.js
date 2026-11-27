@@ -5,6 +5,13 @@ import { askText } from './dialog.js';
 
 let visible = true;
 
+/** Kwey 管理字段（写溯源 / 审阅状态）：只读展示，保存时一律不回流。 */
+const MANAGED_PREFIX = 'kwey_';
+
+function isManaged(key) {
+  return String(key || '').toLowerCase().startsWith(MANAGED_PREFIX);
+}
+
 /**
  * 渲染属性编辑区。
  * @param {object|null} fm frontmatter dict
@@ -39,6 +46,14 @@ export function renderProperties(fm, onSave) {
       input.type = 'text';
       input.dataset.key = key;
       input.value = value === null || value === undefined ? '' : JSON.stringify(value).replace(/^"|"$/g, '');
+      if (isManaged(key)) {
+        // 写溯源/审阅字段由服务端维护：可读不可改，且不参与保存，
+        // 否则手工保存一次就会把 kwey_reviewed_hash 之类的基线覆盖成脏值。
+        input.readOnly = true;
+        input.classList.add('properties-input--managed');
+        input.title = 'Kwey 管理字段（写溯源/审阅状态），不可手工修改';
+        input.setAttribute('aria-readonly', 'true');
+      }
       tdVal.appendChild(input);
       tr.appendChild(tdKey);
       tr.appendChild(tdVal);
@@ -59,6 +74,7 @@ export function renderProperties(fm, onSave) {
   box.querySelector('#props-add').addEventListener('click', async () => {
     const key = await askText({ title: '新增属性', label: '属性名（frontmatter 键）', confirmText: '添加' });
     if (!key) return;
+    if (isManaged(key)) { toast('kwey_ 前缀是 Kwey 保留字段，请换个名字', 'error'); return; }
     const data = collect();
     data[key] = '';
     buildRows(data);
@@ -72,6 +88,7 @@ export function renderProperties(fm, onSave) {
   function collect() {
     const result = {};
     for (const input of box.querySelectorAll('input[data-key]')) {
+      if (isManaged(input.dataset.key)) continue;  // 管理字段不回流
       const raw = input.value.trim();
       let parsed = raw;
       if (raw === 'true') parsed = true;

@@ -105,6 +105,13 @@
 .properties-table td { padding: 2px 4px; }
 .properties-table input { width: 100%; font-size: var(--fs-xs); padding: 2px 6px; min-height: 24px; }
 .properties-table .properties-key { color: var(--text-dim); width: 110px; }
+/* Kwey 管理字段（写溯源/审阅）：只读，视觉上降一档，避免被当成可编辑项 */
+.properties-table input.properties-input--managed {
+  color: var(--text-dim);
+  background: transparent;
+  border-style: dashed;
+  cursor: default;
+}
 .properties-actions { display: flex; gap: 6px; margin: 4px 0; }
 .properties-toggle { color: var(--text-dim); cursor: pointer; font-size: var(--fs-xs); }
 .properties-toggle:hover { color: var(--accent); }
