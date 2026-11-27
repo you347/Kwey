@@ -16,7 +16,7 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.parser import frontmatter as fm_mod
 from app.paths import PathError, is_ignored, normalize_rel, validate_relative
@@ -34,6 +34,70 @@ DEFAULTS: Dict[str, Any] = {
 # OpenAI 协议要求的 system 提示：约束模型只输出 JSON
 SYSTEM_PROMPT = '只返回 JSON: {"ops":[...]}'
 
+# 自然语言指令 → 检索关键词：只用于「整句检索零命中」时二次召回。
+# FTS5 的多个 term 是 AND 语义，中文长句直接当 query 通常命中不了；
+# 这里剥掉常见指令动词 / 代词 / 量词，再按词窗取候选，不改变首轮查询。
+_INSTRUCTION_STOPWORDS = {
+    "帮我", "帮忙", "请", "把", "将", "给", "对", "将以下", "这些", "那些",
+    "这个", "那个", "所有", "全部", "相关", "有关", "关于", "按照", "根据",
+    "按照以下", "一下", "一些", "然后", "并且", "以及", "还有", "需要",
+    "整理", "归纳", "总结", "分类", "归类", "归档", "合并", "拆分",
+    "调整", "优化", "重命名", "移动", "复制", "删除", "清理", "标记",
+    "笔记", "文档", "文件", "内容", "主题", "条目", "记录",
+    "the", "a", "an", "and", "or", "to", "of", "for", "with", "please",
+    "organize", "organise", "notes", "note", "files", "file", "all", "these",
+    "的", "了", "和", "与", "及", "按", "在", "是", "有", "为", "并",
+}
+_STOPWORD_RE = re.compile(
+    "|".join(
+        re.escape(w) for w in sorted(_INSTRUCTION_STOPWORDS, key=len, reverse=True)
+        if re.search(r"[\u4e00-\u9fff]", w)
+    )
+)
+_ASCII_STOPWORD_RE = re.compile(
+    r"\b(?:"
+    + "|".join(
+        re.escape(w) for w in sorted(_INSTRUCTION_STOPWORDS, key=len, reverse=True)
+        if not re.search(r"[\u4e00-\u9fff]", w)
+    )
+    + r")\b",
+    re.IGNORECASE,
+)
+_KEYWORD_SPAN_RE = re.compile(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9_]{2,}")
+
+
+def _keyword_candidates(text: str, limit: int = 24) -> List[str]:
+    """从自然语言指令提取检索关键词候选（去停用词 + 中文 2–4 字词窗）。"""
+    cleaned = _STOPWORD_RE.sub(" ", text or "")
+    cleaned = _ASCII_STOPWORD_RE.sub(" ", cleaned)
+    out: List[str] = []
+    seen = set()
+
+    def add(word: str) -> None:
+        word = word.strip()
+        if len(word) < 2 or word.lower() in seen:
+            return
+        seen.add(word.lower())
+        out.append(word)
+
+    for match in _KEYWORD_SPAN_RE.finditer(cleaned):
+        token = match.group(0)
+        if not re.search(r"[\u4e00-\u9fff]", token):
+            add(token)  # ASCII 词整体作为一个候选
+            continue
+        n = len(token)
+        if n <= 6:
+            add(token)
+        else:
+            # 长中文串没有分词器：优先 4/3/2 字滑动窗口（长窗口更具体，先试）
+            for size in (4, 3, 2):
+                for i in range(0, n - size + 1):
+                    add(token[i: i + size])
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
 # 代码围栏：```json ... ``` / ``` ... ```
 _FENCE_RE = re.compile(
     r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE
@@ -49,6 +113,79 @@ def _strip_fence(text: str) -> str:
     stripped = text.strip()
     match = _FENCE_RE.match(stripped)
     return match.group(1).strip() if match else stripped
+
+
+def _iter_sse_data(resp: Any) -> Iterator[str]:
+    """迭代 SSE 响应的 ``data:`` 负载（多行 data 以换行拼接，空行派发）。
+
+    - 忽略注释行（``:`` 开头的心跳）与 ``event:`` / ``id:`` / ``retry:`` 字段；
+    - 容忍 CRLF 与 EOF 前未补空行的最后一帧（厂商实现差异）。
+    """
+    data_lines: List[str] = []
+    for raw in resp:
+        if isinstance(raw, bytes):
+            line = raw.decode("utf-8", errors="replace")
+        else:
+            line = str(raw)
+        line = line.rstrip("\r\n")
+        if line == "":
+            if data_lines:
+                yield "\n".join(data_lines)
+                data_lines = []
+            continue
+        if line.startswith(":"):
+            continue  # SSE 注释 / 心跳
+        if line.startswith("data:"):
+            value = line[5:]
+            if value.startswith(" "):
+                value = value[1:]
+            data_lines.append(value)
+    if data_lines:
+        yield "\n".join(data_lines)
+
+
+def _content_text(piece: Any) -> str:
+    """delta.content → 文本：兼容字符串与多模态 parts 数组。"""
+    if isinstance(piece, str):
+        return piece
+    if isinstance(piece, list):
+        parts: List[str] = []
+        for item in piece:
+            if isinstance(item, dict):
+                text = item.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    return ""
+
+
+def _accumulate_tool_calls(
+    calls: Dict[int, Dict[str, Any]], chunks: Any
+) -> None:
+    """把流式 tool_calls 增量按 index 拼装成完整调用（name/arguments 分片到达）。"""
+    if not isinstance(chunks, list):
+        return
+    for chunk in chunks:
+        if not isinstance(chunk, dict):
+            continue
+        index = chunk.get("index")
+        if not isinstance(index, int) or isinstance(index, bool):
+            index = len(calls)
+        entry = calls.setdefault(
+            index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}}
+        )
+        if chunk.get("id"):
+            entry["id"] = str(chunk["id"])
+        fn = chunk.get("function")
+        if isinstance(fn, dict):
+            name = fn.get("name")
+            if isinstance(name, str) and name:
+                entry["function"]["name"] = name
+            args = fn.get("arguments")
+            if isinstance(args, str) and args:
+                entry["function"]["arguments"] += args
+            elif isinstance(args, dict):
+                entry["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
 
 
 class AgentProvider:
@@ -100,6 +237,9 @@ class AgentProvider:
         max_chars: int = 12000,
     ) -> str:
         """构建上下文字符串：读笔记标题 + 正文，按字符数预算截断。
+
+        这是**无索引时的兜底**：正常整理 / 编译走 :meth:`build_agent_context`
+        （索引相关性召回）。本方法仅在未显式给 paths 且索引不可用时按字母序取前 50 篇。
 
         Args:
             vault: 可选。传入带 ``paths.root`` 的对象（如 VaultService）时以其为根，
@@ -186,16 +326,116 @@ class AgentProvider:
         )
         return title, body
 
+    def _live_vault(self, vault: Any = None) -> Any:
+        """取带 ``db`` / ``read_note`` 的 VaultService：显式传入优先，其次复用进程单例。
+
+        与 ``self.root`` 不一致的单例（多库并行 / 测试临时目录）不复用，避免
+        把另一个库的内容塞进当前指令上下文。拿不到索引服务时返回 None。
+        """
+        if vault is not None and getattr(vault, "db", None) is not None:
+            return vault
+        try:  # 延迟导入：deps 在模块顶层 import 本类，顶层反向 import 会成环
+            from app.api import deps
+
+            svc = deps.get_vault()
+        except Exception:  # noqa: BLE001 —— 非 FastAPI 进程（CLI / 单测直调）没有 deps 可用
+            return None
+        if svc is None or getattr(svc, "db", None) is None:
+            return None
+        try:
+            same_root = Path(svc.paths.root).resolve() == self.root.resolve()
+        except (OSError, AttributeError):
+            return None
+        return svc if same_root else None
+
+    def _focus_query(self, service: Any, instruction: str) -> str:
+        """从指令里挑一个真正能命中的检索式（只探测元数据，不读正文）。"""
+        try:
+            from app.index.context import select_files
+        except Exception:  # noqa: BLE001 —— 索引模块不可用时不做二次召回
+            return ""
+        best, best_score = "", -1.0
+        for candidate in _keyword_candidates(instruction):
+            try:
+                hits = select_files(service, candidate, limit=3)
+            except Exception:  # noqa: BLE001 —— 单个候选语法/图异常不影响其它候选
+                continue
+            if not hits:
+                continue
+            try:
+                score = float(hits[0].get("score") or 0.0)
+            except (TypeError, ValueError):
+                score = 0.0
+            if score > best_score:
+                best, best_score = candidate, score
+        return best
+
+    def build_agent_context(
+        self,
+        instruction: str,
+        paths: Optional[List[str]] = None,
+        vault: Any = None,
+        max_chars: Optional[int] = None,
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        """为整理 / 编译指令组装真实上下文，返回 ``(text, sources)``。
+
+        - 未显式给 ``paths``：走 :func:`app.index.context.build_context`
+          （FTS + 向量 + 链接图扩展 + 字符预算），以指令本身为 query；
+        - 显式给 ``paths``：只读这些笔记（调用方已限定范围，保持原有语义）；
+        - 索引不可用 / 空库：回退到按字母序扫描前 50 篇（见 ``_list_notes``）。
+
+        ``sources`` 与 ``index.context.build_context`` 完全一致（path/score/reason），
+        供调用方溯源；``run()`` 不改变返回 payload，故只使用 ``text``。
+        """
+        budget = int(self.config["max_context_chars"] if max_chars is None else max_chars)
+        if paths:
+            return self.build_context(paths=paths, max_chars=budget), []
+
+        service = self._live_vault(vault)
+        if service is not None:
+            try:
+                from app.index.context import build_context as index_build_context
+
+                built = index_build_context(
+                    service, instruction or "", max_chars=budget
+                )
+            except Exception:  # noqa: BLE001 —— 索引/图异常不得阻断 Provider 调用，按空库处理
+                built = None
+            if built and not built.get("sources") and (instruction or "").strip():
+                # 整句当检索式时 FTS 多词 AND 常零命中：用指令关键词再召回一次，
+                # 仍以 build_context 组装（保证 sources / 预算 / 图扩展语义不变）。
+                # 二次召回失败不影响首轮结果（至少还有主索引可用）。
+                try:
+                    focused = self._focus_query(service, instruction)
+                    if focused:
+                        retry = index_build_context(service, focused, max_chars=budget)
+                        if retry and retry.get("sources"):
+                            built = retry
+                except Exception:  # noqa: BLE001
+                    pass
+            if built and str(built.get("text") or "").strip():
+                return str(built["text"]), list(built.get("sources") or [])
+
+        # 兜底（仅索引不可用 / 空库时）：未打开索引或索引里没有笔记，无法做
+        # 相关性召回，只能按字母序取前 50 篇；正常路径不会走到这里。
+        return self.build_context(paths=None, max_chars=budget), []
+
     # ------------------------------------------------------------------ run
-    def run(self, instruction: str, paths: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    def run(
+        self,
+        instruction: str,
+        paths: Optional[List[str]] = None,
+        *,
+        vault: Any = None,
+    ) -> List[Dict[str, Any]]:
         """调用 Provider 生成 ops；未配置 / 网络失败 / 解析失败抛 ``ProviderError``。"""
         if not self.configured:
             raise ProviderError(
                 "未配置 Agent Provider：请在 <vault>/.kwey/provider.json 中设置 "
                 "endpoint 等字段，或改用请求体直接传入 ops 进行预演 / 应用"
             )
-        context = self.build_context(
-            paths=paths, max_chars=int(self.config["max_context_chars"])
+        context, _sources = self.build_agent_context(
+            instruction, paths=paths, vault=vault
         )
         protocol = self.config["protocol"]
         if protocol == "openai":
@@ -233,6 +473,56 @@ class AgentProvider:
             str(self.config["endpoint"]),
         )
 
+    def _request(
+        self, url: str, payload: Dict[str, Any], use_bearer: bool
+    ) -> urllib.request.Request:
+        """构造 JSON POST 请求（含鉴权头）；api_key 只进请求头，绝不进日志 / 异常。"""
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if use_bearer:
+            key = str(self.config.get("api_key") or "")
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+        return urllib.request.Request(url, data=data, headers=headers, method="POST")
+
+    @staticmethod
+    def _http_provider_error(exc: urllib.error.HTTPError) -> "ProviderError":
+        """HTTP 错误 → ProviderError；透出响应体关键信息但不回显密钥。"""
+        # 透出响应体关键信息（如阿里云 "Workspace endpoint access denied"），
+        # 否则用户只看到 403 无法判断是 key / 空间 / 模型哪一步出错。
+        detail = ""
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")[:400]
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                err = parsed.get("error") or parsed
+                if isinstance(err, dict):
+                    detail = str(err.get("message") or err.get("code") or "")[:200]
+            if not detail:
+                detail = raw[:160]
+        except (ValueError, OSError, AttributeError):
+            pass
+        hint = ""
+        if "workspace" in detail.lower() and "denied" in detail.lower():
+            hint = "（专属工作空间 endpoint 与 API Key 归属不一致；改用公网端点 dashscope.aliyuncs.com/compatible-mode/v1 或换成 key 所属空间的 endpoint）"
+        return ProviderError(
+            f"Provider 返回 HTTP {exc.code}{('：' + detail) if detail else ''}，请检查 endpoint / model / API Key{hint}"
+        )
+
+    @staticmethod
+    def _network_provider_error(exc: BaseException, limit: float) -> "ProviderError":
+        """超时与真断网分开报：思考型模型动辄 200s，笼统说「网络不通」会误导排查。"""
+        reason = getattr(exc, "reason", exc)
+        timed_out = isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError)
+        if not timed_out and "timed out" in str(reason).lower():
+            timed_out = True
+        if timed_out:
+            return ProviderError(
+                f"Provider 请求超时（{limit:.0f}s 无响应）：可能是模型长思考或 endpoint 慢，"
+                "可换更快的模型，或调大 provider.json 的 timeout"
+            )
+        return ProviderError("Provider 网络请求失败，请检查 endpoint 与网络连通性")
+
     def _post(
         self,
         url: str,
@@ -245,53 +535,15 @@ class AgentProvider:
         ``timeout`` 为空时取配置值；一次性长任务（如主题生成）可单独放宽，
         不必改全局配置。
         """
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers = {"Content-Type": "application/json"}
-        if use_bearer:
-            key = str(self.config.get("api_key") or "")
-            if key:
-                headers["Authorization"] = f"Bearer {key}"
         limit = float(self.config["timeout"] if timeout is None else timeout)
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        req = self._request(url, payload, use_bearer)
         try:
             with urllib.request.urlopen(req, timeout=limit) as resp:
                 return resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
-            # 透出响应体关键信息（如阿里云 "Workspace endpoint access denied"），
-            # 否则用户只看到 403 无法判断是 key / 空间 / 模型哪一步出错。
-            detail = ""
-            try:
-                raw = exc.read().decode("utf-8", errors="replace")[:400]
-                parsed = json.loads(raw)
-                if isinstance(parsed, dict):
-                    err = parsed.get("error") or parsed
-                    if isinstance(err, dict):
-                        detail = str(err.get("message") or err.get("code") or "")[:200]
-                if not detail:
-                    detail = raw[:160]
-            except (ValueError, OSError, AttributeError):
-                pass
-            hint = ""
-            if "workspace" in detail.lower() and "denied" in detail.lower():
-                hint = "（专属工作空间 endpoint 与 API Key 归属不一致；改用公网端点 dashscope.aliyuncs.com/compatible-mode/v1 或换成 key 所属空间的 endpoint）"
-            raise ProviderError(
-                f"Provider 返回 HTTP {exc.code}{('：' + detail) if detail else ''}，请检查 endpoint / model / API Key{hint}"
-            ) from None
+            raise self._http_provider_error(exc) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            # 超时与真断网要分开报：思考型模型动辄 200s，笼统说「网络不通」
-            # 会让用户去查 endpoint，实际只是 timeout 太小。
-            reason = getattr(exc, "reason", exc)
-            timed_out = isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError)
-            if not timed_out and "timed out" in str(reason).lower():
-                timed_out = True
-            if timed_out:
-                raise ProviderError(
-                    f"Provider 请求超时（{limit:.0f}s 无响应）：可能是模型长思考或 endpoint 慢，"
-                    "可换更快的模型，或调大 provider.json 的 timeout"
-                ) from None
-            raise ProviderError(
-                "Provider 网络请求失败，请检查 endpoint 与网络连通性"
-            ) from None
+            raise self._network_provider_error(exc, limit) from None
 
     @staticmethod
     def _parse_ops(raw_text: str) -> List[Dict[str, Any]]:
@@ -351,12 +603,26 @@ class AgentProvider:
             )
         if self.config["protocol"] != "openai":
             raise ProviderError("内置智能体聊天需要 openai 协议的 Provider（当前为 http）")
+        url = self._chat_url()
+        body = self._chat_body(messages, tools, extra_body)
+        raw_text = self._post(url, body, use_bearer=True, timeout=timeout)
+        return self._parse_chat(raw_text)
+
+    def _chat_url(self) -> str:
         endpoint = str(self.config["endpoint"]).rstrip("/")
-        url = (
+        return (
             endpoint
             if endpoint.endswith("/chat/completions")
             else endpoint + "/chat/completions"
         )
+
+    def _chat_body(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        extra_body: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """构造 Chat Completions 请求体（chat 与 stream_chat 共用，字段顺序与旧实现一致）。"""
         body: Dict[str, Any] = {
             "model": self.config["model"],
             "messages": messages,
@@ -367,8 +633,129 @@ class AgentProvider:
         if extra_body:
             for key, value in dict(extra_body).items():
                 body.setdefault(key, value)  # 扩展字段不覆盖核心字段
-        raw_text = self._post(url, body, use_bearer=True, timeout=timeout)
-        return self._parse_chat(raw_text)
+        return body
+
+    def stream_chat(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        extra_body: Optional[Dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> Iterator[Dict[str, Any]]:
+        """流式聊天补全（OpenAI 兼容 SSE）。逐个 yield 事件：
+
+        - ``{"type": "delta", "content": "增量文本"}``：边到边发；
+        - ``{"type": "final", "message": {"content", "tool_calls"}}``：终态规范化消息，
+          与 :meth:`chat` 返回结构完全一致（含流式拼装的 tool_calls）。
+
+        自动降级：endpoint 拒绝 ``stream``（HTTP 400/422）时，一次性重试非流式
+        ``chat()``，把整段文本作为单个 delta 发出，用户侧不感知错误；非
+        ``text/event-stream`` 的 200 响应也按普通 JSON 响应解析。``http`` 协议 /
+        未配置 / 网络错误与 :meth:`chat` 一样抛 ``ProviderError``（调用方保持阻塞降级）。
+        """
+        if not self.configured:
+            raise ProviderError(
+                "未配置 Agent Provider：请在设置中填写 endpoint 等字段后再使用内置智能体"
+            )
+        if self.config["protocol"] != "openai":
+            raise ProviderError("内置智能体聊天需要 openai 协议的 Provider（当前为 http）")
+        url = self._chat_url()
+        body = self._chat_body(messages, tools, extra_body)
+        body["stream"] = True
+        limit = float(self.config["timeout"] if timeout is None else timeout)
+        req = self._request(url, body, use_bearer=True)
+        try:
+            resp = urllib.request.urlopen(req, timeout=limit)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (400, 422):
+                # 网关 / 模型不认识 stream 参数：静默回退到今天的非流式路径，
+                # 不把「不支持流式」当成错误抛给用户。
+                yield from self._stream_as_blocking(messages, tools, extra_body, timeout)
+                return
+            raise self._http_provider_error(exc) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise self._network_provider_error(exc, limit) from None
+
+        try:
+            ctype = str(getattr(resp, "headers", {}).get("Content-Type") or "").lower()
+            if "application/json" in ctype and "event-stream" not in ctype:
+                # 有的兼容网关无视 stream=true，直接回整包 JSON：按普通响应收尾。
+                raw = resp.read().decode("utf-8", errors="replace")
+                yield {"type": "final", "message": self._parse_chat(raw)}
+                return
+            yield from self._stream_sse(resp)
+        finally:
+            try:
+                resp.close()
+            except Exception:  # noqa: BLE001 —— 关闭失败不影响已产出内容
+                pass
+
+    def _stream_as_blocking(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        extra_body: Optional[Dict[str, Any]],
+        timeout: Optional[float],
+    ) -> Iterator[Dict[str, Any]]:
+        """非流式回退：复用 ``chat()``，整段文本作为单个 delta，终态结构不变。"""
+        result = self.chat(messages, tools=tools, extra_body=extra_body, timeout=timeout)
+        content = result.get("content")
+        if isinstance(content, str) and content:
+            yield {"type": "delta", "content": content}
+        yield {"type": "final", "message": result}
+
+    def _stream_sse(self, resp: Any) -> Iterator[Dict[str, Any]]:
+        """解析 OpenAI 兼容 SSE 帧，拼装 content / tool_calls 后产出终态消息。"""
+        content_parts: List[str] = []
+        calls: Dict[int, Dict[str, Any]] = {}
+        frames = 0
+        done = False
+
+        try:
+            for data in _iter_sse_data(resp):
+                frames += 1
+                if data.strip() == "[DONE]":
+                    done = True
+                    break
+                try:
+                    obj = json.loads(data)
+                except json.JSONDecodeError:
+                    continue  # 坏帧（心跳 / 厂商附加事件）跳过，不中断整轮回答
+                if not isinstance(obj, dict):
+                    continue
+                choices = obj.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    continue  # usage-only / 空 choices 帧
+                choice = choices[0] if isinstance(choices[0], dict) else {}
+                delta = choice.get("delta")
+                if not isinstance(delta, dict):
+                    # 个别网关把非流式 message 塞进 SSE：兼容处理
+                    delta = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+                piece = delta.get("content")
+                text = _content_text(piece)
+                if text:
+                    content_parts.append(text)
+                    yield {"type": "delta", "content": text}
+                _accumulate_tool_calls(calls, delta.get("tool_calls"))
+        except (urllib.error.URLError, TimeoutError, OSError):
+            # 已产出的 delta 不收回；调用方保留片段并按降级收尾
+            raise ProviderError(
+                "Provider 流式响应中断，请检查网络或调大 provider.json 的 timeout"
+            ) from None
+
+        if frames == 0 and not done:
+            raise ProviderError("Provider 未返回流式数据，请检查 endpoint 是否为 OpenAI 兼容接口")
+
+        message: Dict[str, Any] = {"role": "assistant"}
+        content = "".join(content_parts)
+        message["content"] = content if content else None
+        if calls:
+            message["tool_calls"] = [calls[i] for i in sorted(calls)]
+        # 复用 _parse_chat 的规范化（arguments 字符串 → dict、缺字段校验）
+        normalized = self._parse_chat(
+            json.dumps({"choices": [{"message": message}]}, ensure_ascii=False)
+        )
+        yield {"type": "final", "message": normalized}
 
     @staticmethod
     def _parse_chat(raw_text: str) -> Dict[str, Any]:
@@ -412,6 +799,10 @@ class AgentProvider:
                 args = {}
             tool_calls.append({"id": tc.get("id") or "", "name": name, "arguments": args})
         return {"content": content, "tool_calls": tool_calls}
+
+
+# 原始阻塞实现的句柄：内核据此判断 chat 是否被测试替身替换（替换时退回阻塞调用）。
+_BLOCKING_CHAT = AgentProvider.chat
 
 
 # --------------------------------------------------------------------- 共用辅助

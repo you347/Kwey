@@ -9,14 +9,18 @@
 （vault 相对正斜杠）；不存在的引用（幻觉）被剥离并在 ``hallucinated`` 中列出，供 UI 标注。
 
 统一响应 ``{"code":0,"data":{answer,sources,used_provider,hallucinated,question},"message":"ok"}``。
+增量模式：请求体 ``stream=true`` 时改回 SSE（``meta`` → ``delta``* → ``done``），
+``done.data`` 与上面的 data 完全一致；Provider 失败 / 400 降级不报错，保持摘录式收尾。
 """
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.agent.provider import AgentProvider, ProviderError
@@ -50,6 +54,8 @@ class RagAskRequest(BaseModel):
     max_chars: Optional[int] = None
     # P2-D：缺省为当前事实；显式历史时点按 as_of 评估有效期，不按今天压低。
     as_of: Optional[str] = None
+    # 增量输出：true 时走 SSE（meta → delta* → done），false 保持今天的 JSON 信封。
+    stream: bool = False
 
 
 def _enrich_sources(vault, raw_sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -121,6 +127,28 @@ def _provider_answer(question: str, ctx_text: str, vault) -> str:
     return str(content).strip()
 
 
+def _provider_answer_stream(
+    question: str, ctx_text: str, vault
+) -> Iterator[Dict[str, Any]]:
+    """流式答案：转出 Provider 的 delta / final 事件（结构见 AgentProvider.stream_chat）。
+
+    未配置 / http 协议时抛 ``ProviderError``，由调用方降级为摘录式回答。
+    """
+    provider = AgentProvider(vault.paths.root)
+    if not provider.configured:
+        raise ProviderError("未配置 Agent Provider")
+    if str(provider.config.get("protocol") or "openai") != "openai":
+        raise ProviderError("RAG 问答需要 openai 协议的 Provider（当前为 http）")
+    messages = [
+        {"role": "system", "content": _ANSWER_SYSTEM},
+        {
+            "role": "user",
+            "content": f"【参考资料】\n{ctx_text}\n\n【问题】\n{question}",
+        },
+    ]
+    yield from provider.stream_chat(messages)
+
+
 def _validate_citations(answer: str, sources: List[Dict[str, str]]) -> Tuple[str, List[str]]:
     """剥离幻觉引用；返回 (清洗后的答案, 被剥离的引用列表)。"""
     valid = {s["path"] for s in sources}
@@ -138,6 +166,84 @@ def _validate_citations(answer: str, sources: List[Dict[str, str]]) -> Tuple[str
     cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned, hallucinated
+
+
+def _sse_frame(data: Dict[str, Any]) -> str:
+    return "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
+
+
+def _envelope(
+    question: str,
+    answer: str,
+    sources: List[Dict[str, Any]],
+    used_provider: bool,
+    hallucinated: List[str],
+    ctx: Dict[str, Any],
+) -> Dict[str, Any]:
+    """与同步 /ask 完全一致的 data 载荷（SSE done 事件也用它，前端契约不变）。"""
+    return {
+        "answer": answer,
+        "sources": sources,
+        "used_provider": used_provider,
+        "hallucinated": hallucinated,
+        "question": question,
+        "freshness": ctx.get("freshness") or {},
+    }
+
+
+def _rag_stream(
+    vault, question: str, ctx: Dict[str, Any], sources: List[Dict[str, Any]]
+) -> Iterator[str]:
+    """SSE：meta（来源）→ delta*（增量答案）→ done（终态信封）。
+
+    生成中 Provider 失败不向用户报错：保留已输出片段，无片段则降级为检索摘录。
+    客户端断开（关闭页面 / 停止按钮触发 abort）时 Starlette 关闭本生成器，
+    Provider 的流式响应随之在 finally 中关闭，停止生成。
+    """
+    yield _sse_frame({"type": "meta", "sources": sources})
+    text = str(ctx.get("text") or "")
+    if not text.strip() and not sources:
+        payload = _envelope(
+            question, "知识库中没有找到与问题相关的内容。", [], False, [], ctx
+        )
+        yield _sse_frame({"type": "done", "data": payload})
+        return
+
+    parts: List[str] = []
+    final_content: Optional[str] = None
+    try:
+        for ev in _provider_answer_stream(question, text, vault):
+            kind = ev.get("type")
+            if kind == "delta":
+                piece = ev.get("content")
+                if isinstance(piece, str) and piece:
+                    parts.append(piece)
+                    yield _sse_frame({"type": "delta", "content": piece})
+            elif kind == "final":
+                message = ev.get("message") or {}
+                content = message.get("content") if isinstance(message, dict) else None
+                if isinstance(content, str):
+                    final_content = content
+    except ProviderError:
+        # 降级不是错误：已有片段就继续收尾，没有就走摘录。
+        pass
+
+    raw = "".join(parts).strip()
+    if not raw and final_content:
+        # 网关把正文只放在终态里（无 delta）：补发一次，前端仍能渐进显示。
+        parts.append(final_content)
+        raw = final_content.strip()
+        yield _sse_frame({"type": "delta", "content": final_content})
+
+    used_provider = bool(raw)
+    hallucinated: List[str] = []
+    if used_provider:
+        answer, hallucinated = _validate_citations(raw, sources)
+    else:
+        answer = _excerpt_answer(question, sources, vault)
+    yield _sse_frame(
+        {"type": "done", "data": _envelope(question, answer, sources, used_provider, hallucinated, ctx)}
+    )
 
 
 @router.post("/ask")
@@ -165,6 +271,17 @@ async def rag_ask(req: RagAskRequest):
     ctx = build_context(vault, question, max_chars=max_chars, as_of=as_of)
     sources = _enrich_sources(vault, ctx.get("sources") or [])
 
+    if req.stream:
+        return StreamingResponse(
+            _rag_stream(vault, question, ctx, sources),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     used_provider = False
     hallucinated: List[str] = []
     if not str(ctx.get("text") or "").strip() and not sources:
@@ -182,13 +299,6 @@ async def rag_ask(req: RagAskRequest):
 
     return {
         "code": 0,
-        "data": {
-            "answer": answer,
-            "sources": sources,
-            "used_provider": used_provider,
-            "hallucinated": hallucinated,
-            "question": question,
-            "freshness": ctx.get("freshness") or {},
-        },
+        "data": _envelope(question, answer, sources, used_provider, hallucinated, ctx),
         "message": "ok",
     }

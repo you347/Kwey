@@ -1,13 +1,16 @@
 """内置智能体聊天路由（卡B）：UI-facing SSE 步骤流。
 
 - ``POST /api/agent/chat``：携带对话历史 messages（+ 可选 resume）驱动内核，
-  以 SSE 返回步骤事件（tool_call / tool_result / confirm_required / message / error / done）。
+  以 SSE 返回步骤事件（delta / tool_call / tool_result / confirm_required / message / error / done）。
+  ``delta`` 是模型增量文本；终态 ``message`` 仍带完整正文，前端以它覆盖增量，契约不变。
 - ``POST /api/agent/render``：把模型回复文本渲染成安全 HTML（只读，无落盘，read 级即可）。
   前端用它把助手气泡从纯文本升级为 Markdown；渲染失败时前端保留纯文本兜底。
 - A4 权限治理：需 **write** 级 token（guard.require_token），鉴权在流开始前完成，
   失败返回普通 JSON 错误而非流；UI 调用方需携带签发的 token（集成卡适配）。
 - 内核为同步生成器（urllib 阻塞调用），StreamingResponse 由 Starlette 在线程池迭代，
-  不阻塞事件循环。危险操作经 confirm_required 暂停，客户端批准后带 resume 续跑。
+  不阻塞事件循环。客户端断开时 Starlette 关闭生成器，内核在下一个 yield 点停止，
+  并关闭仍打开的 Provider 流式响应（停止生成）。危险操作经 confirm_required 暂停，
+  客户端批准后带 resume 续跑。
 """
 
 from __future__ import annotations

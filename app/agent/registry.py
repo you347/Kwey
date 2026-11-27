@@ -316,7 +316,7 @@ def _organize(vault: VaultService, a: Dict[str, Any]) -> Dict[str, Any]:
             "hint": "配置 .kwey/provider.json 后可用",
         }
     try:
-        ops = provider.run(instruction, paths)
+        ops = provider.run(instruction, paths, vault=vault)
         preview = preview_ops(ops, vault)
     except Exception as exc:  # noqa: BLE001 —— 外部 LLM/HTTP 失败以数据形式返回
         return {"status": "provider_error", "message": str(exc)}

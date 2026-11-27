@@ -278,7 +278,13 @@ async function renderAssistantMarkdown(bubble, text) {
     addCodeCopyButtons(bubble);
     markScrollableTables(bubble);
     if (stick) scrollBottom();
-  } catch { /* 渲染是增强项，静默失败 */ }
+  } catch {
+    // 渲染是增强项：失败退回纯文本兜底，后续 delta 仍能继续显示
+    if (bubble.isConnected && bubble.dataset.renderSeq === seq) {
+      bubble.classList.remove('chat-markdown');
+      bubble.textContent = text;
+    }
+  }
 }
 
 async function postRender(text) {
@@ -537,6 +543,7 @@ async function run(body) {
   let assistantEl = null;
   let assistantText = '';
   let renderTimer = null;
+  let sawDelta = false;   // 已收到增量片段：终态 message 作为「最终全文」覆盖而非追加
 
   const flushAssistantRender = () => {
     renderTimer = null;
@@ -545,7 +552,13 @@ async function run(body) {
     if (bubble) renderAssistantMarkdown(bubble, assistantText);
   };
 
-  /** 首条 message 新建气泡（buildMessage 内已渲染一次）；后续片段追加文本并防抖重渲染。 */
+  /** 渐进渲染节流：连续 delta 时最多每 APPEND_RENDER_DELAY 重渲染一次，避免闪烁与请求风暴。 */
+  const scheduleRender = () => {
+    if (renderTimer) return;
+    renderTimer = window.setTimeout(flushAssistantRender, APPEND_RENDER_DELAY);
+  };
+
+  /** 首条 message / delta 新建气泡（buildMessage 内已渲染一次）；后续片段追加文本。 */
   const appendAssistant = (text) => {
     if (!assistantEl || !assistantEl.isConnected) {
       assistantEl = addAssistant(text);
@@ -554,23 +567,41 @@ async function run(body) {
     }
     assistantText += text;
     const bubble = assistantEl.querySelector('.chat-msg__bubble');
-    if (bubble) {
-      // 防抖未触发前先显示纯文本，保证片段不丢字
-      bubble.classList.remove('chat-markdown');
+    // 已渲染为 Markdown 的气泡不在每个片段里回退成纯文本（避免闪烁），
+    // 由 120ms 节流的重渲染递进；尚未渲染成功时先更新纯文本，保证不丢字。
+    if (bubble && !bubble.classList.contains('chat-markdown')) {
       bubble.textContent = assistantText;
     }
     if (isNearBottom()) scrollBottom();
-    window.clearTimeout(renderTimer);
-    renderTimer = window.setTimeout(flushAssistantRender, APPEND_RENDER_DELAY);
+    scheduleRender();
+  };
+
+  /** 终态 message：以完整正文覆盖（流式已显示的部分不重复拼接）。 */
+  const replaceAssistant = (text) => {
+    if (!assistantEl || !assistantEl.isConnected) {
+      assistantEl = addAssistant(text);
+      assistantText = text;
+      return;
+    }
+    assistantText = text;
+    const bubble = assistantEl.querySelector('.chat-msg__bubble');
+    if (bubble && !bubble.classList.contains('chat-markdown')) bubble.textContent = text;
+    if (isNearBottom()) scrollBottom();
+    scheduleRender();
   };
 
   try {
     await stream(body, (ev) => {
       switch (ev.type) {
+        case 'delta': if (ev.content) { sawDelta = true; appendAssistant(ev.content); } break;
         case 'tool_call': addToolStep(ev); break;
         case 'tool_result': updateToolStep(ev); break;
         case 'confirm_required': addToolStep(ev, 'wait'); break;
-        case 'message': if (ev.content) appendAssistant(ev.content); break;
+        case 'message':
+          if (!ev.content) break;
+          if (sawDelta) replaceAssistant(ev.content);
+          else appendAssistant(ev.content);
+          break;
         case 'ui': handleUiEvent(ev); break;
         case 'error': addError(ev.message || '未知错误'); break;
         case 'done': doneData = ev; break;
@@ -588,6 +619,7 @@ async function run(body) {
     }
     assistantEl = null;
     assistantText = '';
+    sawDelta = false;
     setStreaming(false);
     aborter = null;
   }

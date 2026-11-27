@@ -66,7 +66,7 @@ async def organize_preview(request: Request, req: PreviewRequest):
         root = vault.paths.ensure_root()
         provider = AgentProvider(root)
         try:
-            ops = provider.run(req.instruction or "", req.paths)
+            ops = provider.run(req.instruction or "", req.paths, vault=vault)
         except ProviderError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -24,6 +24,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.agent import registry
 from app.agent import feedback
+from app.agent import provider as provider_mod
 from app.agent.provider import AgentProvider, ProviderError
 from app.paths import PathError, validate_relative
 from app.api import deps
@@ -284,6 +285,19 @@ def _compile_history(msgs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- 主循环
+def _can_stream(provider: AgentProvider) -> bool:
+    """是否走 Provider 流式路径。
+
+    仅当 ``chat`` 仍是最初的阻塞实现时启用；测试 / 扩展若 monkeypatch 了
+    ``AgentProvider.chat``（历史契约，脚本化响应），继续走阻塞调用，
+    保证既有 fake 不必实现流式。
+    """
+    return (
+        callable(getattr(provider, "stream_chat", None))
+        and getattr(type(provider), "chat", None) is provider_mod._BLOCKING_CHAT
+    )
+
+
 def run_chat(
     messages: List[Dict[str, Any]],
     vault: Optional[VaultService] = None,
@@ -291,13 +305,16 @@ def run_chat(
     context: Optional[Dict[str, Any]] = None,
     *,
     run_id: Optional[str] = None,
+    stream: bool = True,
 ) -> Iterator[Dict[str, Any]]:
     """执行一轮内置智能体对话，yield SSE 步骤事件。
 
     ``context={"path", "kind"}`` 为前端上报的当前工作区（打开中的笔记 / 文件夹），
     仅拼进 system 供模型解析「这个 / 这篇 / 这里」，不影响鉴权与工具权限。
     ``run_id`` 是本轮对话批次号，透传给溯源基线，不用于鉴权。
-    事件 type：tool_call / tool_result / ui / confirm_required / message / error / done。
+    事件 type：delta / tool_call / tool_result / ui / confirm_required / message / error / done。
+    ``stream=True`` 时向 Provider 要增量文本，先发 ``delta`` 再发终态 ``message``；
+    ``message.content`` 仍是完整正文（前端按 delta 已收到内容时以它为准覆盖，避免重复）。
     ``resume={"id": 被批准工具调用 id}`` 时先强制执行该调用（confirm=true），再续跑。
     危险操作暂停时 done 事件携带 pending，客户端批准后原样回传 messages + resume。
     """
@@ -374,7 +391,22 @@ def run_chat(
                 "budget": HISTORY_CHAR_BUDGET,
             }
         try:
-            norm = provider.chat(wire, tools)
+            if stream and _can_stream(provider):
+                # 流式路径：先逐段下发 delta，再拿规范化终态消息进入工具循环。
+                # stream_chat 自己在 400/422 时静默回退为一次性 chat，不抛给用户。
+                norm = None
+                for chunk in provider.stream_chat(wire, tools):
+                    kind = chunk.get("type")
+                    if kind == "delta":
+                        text = chunk.get("content")
+                        if text:
+                            yield {"type": "delta", "content": text}
+                    elif kind == "final":
+                        norm = chunk.get("message")
+                if norm is None:
+                    raise ProviderError("Provider 流式响应未返回终态消息")
+            else:
+                norm = provider.chat(wire, tools)
         except ProviderError as exc:
             yield {"type": "error", "message": str(exc)}
             yield {"type": "done", "messages": msgs, "pending": None}

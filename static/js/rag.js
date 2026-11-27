@@ -1,9 +1,11 @@
 /* F4 RAG 问答（C5）：build_context 组证据 → Provider 答案 → 带可点击引用。
  * 浮层 #overlay-rag 的 DOM 由集成卡加入 index.html（见报告补丁）；元素缺失时安全降级。
+ * 流式：POST /api/rag/ask {stream:true} 走 SSE（meta → delta* → done），
+ * 增量答案节流渲染，终态 done 用权威全文覆盖（含引用清洗）；停止按钮 / 关闭浮层会 abort。
  * 无 Provider 时后端返回摘录式回答，前端照常显示并标注来源。
  */
 
-import { api, reportError } from './api.js';
+import { authHeaders, renewToken, reportError } from './api.js';
 import { emit } from './state.js';
 import { $, escapeHtml, toast } from './utils.js';
 import { registerCommand } from './palette.js';
@@ -11,6 +13,8 @@ import { registerCommand } from './palette.js';
 let initialized = false;
 let history = [];   // [{question, answer, sources, used_provider, hallucinated}]
 let asking = false;
+let aborter = null;      // 当前流式请求：停止按钮 / 关闭浮层都会 abort
+let renderTimer = null;  // 增量答案的节流渲染
 
 const EMPTY_HINT = '<div class="panel-empty">输入问题，从你的知识库找答案；引用可点击直达笔记。</div>';
 
@@ -34,9 +38,36 @@ function sourceBadge(s) {
   return ` <span class="rag-fresh"${hint}>${escapeHtml(parts.join(' · '))}</span>`;
 }
 
+/** 停止按钮由 JS 注入（index.html 不归本卡改）：与「提问」并排，生成中才显示。 */
+function ensureStopButton() {
+  const existing = $('#btn-rag-stop');
+  if (existing) return existing;
+  const askBtn = $('#btn-rag-ask');
+  if (!askBtn || !askBtn.parentElement) return null;
+  const btn = document.createElement('button');
+  btn.id = 'btn-rag-stop';
+  btn.type = 'button';
+  btn.className = 'btn btn--ghost hidden';
+  btn.textContent = '停止';
+  btn.title = '停止生成（已生成的内容会保留）';
+  askBtn.insertAdjacentElement('afterend', btn);
+  return btn;
+}
+
+function setAsking(on_) {
+  asking = on_;
+  const askBtn = $('#btn-rag-ask');
+  if (askBtn) askBtn.disabled = on_;
+  const stop = $('#btn-rag-stop');
+  if (stop) stop.classList.toggle('hidden', !on_);
+}
+
 export function initRag() {
   if (initialized) return;
   initialized = true;
+
+  const stop = ensureStopButton();
+  stop?.addEventListener('click', () => { if (aborter) aborter.abort(); });
 
   $('#btn-rag-close')?.addEventListener('click', closeRag);
   $('#btn-rag-clear')?.addEventListener('click', clearHistory);
@@ -65,6 +96,8 @@ export function openRag() {
 }
 
 export function closeRag() {
+  // 关闭面板 = 放弃本轮生成：断开请求，服务端生成器随之被取消
+  if (aborter) { try { aborter.abort(); } catch { /* 已结束 */ } }
   $('#overlay-rag')?.classList.add('hidden');
 }
 
@@ -88,32 +121,107 @@ function renderAnswer(answer, hallucinated = []) {
   return html.replace(/\n/g, '<br>');
 }
 
-function renderHistory() {
-  const box = $('#rag-history');
-  if (!box) return;
-  if (!history.length) {
-    box.innerHTML = EMPTY_HINT;
-    return;
-  }
-  box.innerHTML = history.map((h, idx) => `
+function turnHtml(h, idx) {
+  const badge = h.streaming
+    ? '正在生成…'
+    : (h.used_provider ? 'AI 生成' : '检索摘录');
+  const answer = h.answer || '正在检索与生成…';
+  return `
     <div class="rag-turn" data-idx="${idx}">
       <div class="rag-turn__q">${escapeHtml(h.question)}</div>
       <div class="rag-turn__a">
-        <div class="rag-turn__badge ${h.used_provider ? 'rag-turn__badge--ai' : ''}">${h.used_provider ? 'AI 生成' : '检索摘录'}</div>
-        <div class="rag-turn__text">${renderAnswer(h.answer, h.hallucinated || [])}</div>
+        <div class="rag-turn__badge ${h.used_provider ? 'rag-turn__badge--ai' : ''}">${badge}</div>
+        <div class="rag-turn__text">${renderAnswer(answer, h.hallucinated || [])}</div>
         ${(h.hallucinated || []).length ? `<div class="rag-turn__warn">已剔除 ${h.hallucinated.length} 条无依据引用</div>` : ''}
         ${h.sources?.length ? `<details class="rag-turn__sources"><summary>${h.sources.length} 条来源</summary><ul>${h.sources.map((s) => `<li><button class="rag-cite" data-path="${escapeHtml(s.path)}">${escapeHtml(s.title || s.path)}</button>${sourceBadge(s)}</li>`).join('')}</ul></details>` : ''}
       </div>
-    </div>`).join('');
+    </div>`;
+}
 
-  // 引用点击 → 打开对应笔记
+function bindCitations(box) {
   box.querySelectorAll('.rag-cite').forEach((btn) => {
     btn.addEventListener('click', () => {
       emit('open-note', btn.dataset.path);
       closeRag();
     });
   });
-  box.scrollTop = box.scrollHeight;
+}
+
+function renderHistory(stick = true) {
+  const box = $('#rag-history');
+  if (!box) return;
+  if (!history.length) {
+    box.innerHTML = EMPTY_HINT;
+    return;
+  }
+  box.innerHTML = history.map((h, idx) => turnHtml(h, idx)).join('');
+  bindCitations(box);
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+/** 只更新一轮的答案文本：流式增量不打乱其余轮次，也不重置滚动位置。 */
+function updateTurn(idx) {
+  const box = $('#rag-history');
+  const h = history[idx];
+  if (!box || !h) return;
+  const el = box.querySelector(`.rag-turn[data-idx="${idx}"]`);
+  if (!el) { renderHistory(false); return; }
+  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const textEl = el.querySelector('.rag-turn__text');
+  const badge = el.querySelector('.rag-turn__badge');
+  if (textEl) {
+    textEl.innerHTML = renderAnswer(h.answer || '正在检索与生成…', h.hallucinated || []);
+    bindCitations(textEl);
+  }
+  if (badge) {
+    badge.textContent = h.streaming ? '正在生成…' : (h.used_provider ? 'AI 生成' : '检索摘录');
+    badge.classList.toggle('rag-turn__badge--ai', !!h.used_provider);
+  }
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+/** POST /api/rag/ask（stream:true）并逐帧回调；非 SSE 响应退回一次性 JSON。 */
+async function streamAsk(question, onEvent) {
+  aborter = new AbortController();
+  const payload = JSON.stringify({ question, stream: true });
+  const doFetch = () => fetch('/api/rag/ask', {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: payload,
+    signal: aborter.signal,
+  });
+  let res = await doFetch();
+  if (res.status === 401 && await renewToken()) res = await doFetch();
+  if (!res.ok) {
+    let detail = `请求失败 (${res.status})`;
+    try { detail = (await res.json()).detail || detail; } catch { /* 非 JSON 响应 */ }
+    throw new Error(detail);
+  }
+  const ctype = (res.headers.get('content-type') || '').toLowerCase();
+  if (!ctype.includes('text/event-stream')) {
+    // 反向代理缓冲 / 旧服务端：按一次性响应处理，界面行为与改造前一致
+    const body = await res.json();
+    if (!body || body.code !== 0 || !body.data) throw new Error(body?.message || '查询失败');
+    onEvent({ type: 'done', data: body.data });
+    return;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let pos;
+    while ((pos = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, pos);
+      buf = buf.slice(pos + 2);
+      const line = frame.split('\n').find((l) => l.startsWith('data: '));
+      if (line) {
+        try { onEvent(JSON.parse(line.slice(6))); } catch { /* 坏帧跳过 */ }
+      }
+    }
+  }
 }
 
 async function ask() {
@@ -122,26 +230,55 @@ async function ask() {
   const question = (input?.value || '').trim();
   if (!question) { toast('请输入问题', 'error'); return; }
 
-  asking = true;
-  const btn = $('#btn-rag-ask');
-  if (btn) btn.disabled = true;
+  setAsking(true);
   if (input) input.value = '';
-  history.push({ question, answer: '正在检索与生成…', sources: [], used_provider: false, hallucinated: [] });
+  const idx = history.length;
+  history.push({
+    question, answer: '', sources: [], used_provider: false, hallucinated: [], streaming: true,
+  });
   renderHistory();
 
+  const schedule = () => {
+    if (renderTimer) return;
+    renderTimer = window.setTimeout(() => {
+      renderTimer = null;
+      updateTurn(idx);
+    }, 80);
+  };
+
   try {
-    const data = await api.post('/api/rag/ask', { question });
-    history[history.length - 1] = data;
+    await streamAsk(question, (ev) => {
+      const h = history[idx];
+      if (!h) return;
+      if (ev.type === 'meta') {
+        h.sources = ev.sources || h.sources;
+        schedule();
+      } else if (ev.type === 'delta') {
+        if (ev.content) {
+          h.answer += ev.content;
+          h.used_provider = true;
+          schedule();
+        }
+      } else if (ev.type === 'done') {
+        history[idx] = { ...h, ...(ev.data || {}), streaming: false };
+      }
+    });
   } catch (err) {
-    history[history.length - 1] = {
-      question,
-      answer: `查询失败：${err.message || err}`,
-      sources: [], used_provider: false, hallucinated: [],
-    };
-    reportError(err);
+    const h = history[idx];
+    if (err && err.name === 'AbortError') {
+      h.answer = h.answer ? `${h.answer}\n\n（已停止生成）` : '已停止生成。';
+      toast('已停止生成', 'success', 1200);
+    } else {
+      h.answer = `查询失败：${err.message || err}`;
+      reportError(err);
+    }
   } finally {
-    asking = false;
-    if (btn) btn.disabled = false;
-    renderHistory();
+    if (renderTimer) { window.clearTimeout(renderTimer); renderTimer = null; }
+    if (history[idx]) history[idx].streaming = false;
+    const box = $('#rag-history');
+    const stick = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    renderHistory(stick);
+    setAsking(false);
+    aborter = null;
   }
 }
