@@ -1,0 +1,21 @@
+* text=auto eol=lf
+
+# 二进制：不要让 git 做任何换行/编码转换
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.onnx binary
+*.exe binary
+*.dll binary
+*.pyd binary
+*.zip binary
+*.db binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+
+# vendored 第三方代码不做 diff 统计
+static/vendor/** -diff
