@@ -193,7 +193,51 @@ body.is-resizing .center { pointer-events: none; }
 .graph-head .btn { margin-left: auto; }
 .graph-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
 .graph-canvas--local { min-height: 240px; }
-.graph-canvas svg { width: 100%; height: 100%; display: block; }
+.graph-canvas svg { width: 100%; height: 100%; display: block; touch-action: none; }
+.graph-canvas canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+.graph-canvas.is-panning { cursor: grabbing; }
+
+/* 图谱筛选工具栏（文件夹 / 标签 / 孤立 + 计数 + 复位） */
+.graph-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-faint);
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+.graph-toolbar__field { display: inline-flex; align-items: center; gap: 5px; }
+.graph-toolbar__label { white-space: nowrap; }
+.graph-toolbar__select {
+  max-width: 150px;
+  min-height: 24px;
+  padding: 2px 7px;
+  font-size: var(--fs-xs);
+}
+.graph-toolbar__check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+.graph-toolbar__check input { min-height: 0; margin: 0; accent-color: var(--accent); }
+.graph-toolbar__count { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.graph-toolbar .btn { flex: none; }
+.graph-tip {
+  position: absolute;
+  z-index: 4;
+  max-width: min(360px, calc(100% - 16px));
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--shadow-soft);
+  pointer-events: none;
+}
 .graph-link { stroke: var(--border-strong); stroke-width: 1.2; }
 .graph-link--focus { stroke: var(--accent); stroke-width: 1.6; }
 .graph-node circle {
@@ -205,6 +249,21 @@ body.is-resizing .center { pointer-events: none; }
 }
 .graph-node:hover circle { fill: var(--bg-hover); stroke: var(--accent); }
 .graph-node--focus circle { fill: var(--accent-faint); stroke: var(--accent); stroke-width: 2; }
+.graph-node--selected circle { stroke: var(--accent); stroke-width: 2; }
+.graph-node--pinned circle { stroke-dasharray: 2 2; }
+.graph-node--dragging circle {
+  stroke: var(--accent);
+  stroke-width: 2.6;
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+.graph-node--neighbor circle { stroke: var(--accent); stroke-width: 1.8; }
+.graph-link--drag {
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-dasharray: 5 4;
+  animation: graph-drag-dash 0.6s linear infinite;
+}
+@keyframes graph-drag-dash { to { stroke-dashoffset: -9; } }
 .graph-node text {
   fill: var(--text-secondary);
   font-size: 11px;
