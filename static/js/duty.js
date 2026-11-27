@@ -24,6 +24,9 @@ const STYLE_ID = 'duty-style';
 const PROPOSAL_PAGE_SIZE = 50;
 const RUN_PAGE_SIZE = 30;
 const BADGE_POLL_MS = 45000;
+// 失败退避：5s → 10s → 30s；连续 5 次失败后停止自动轮询，等用户手动重试。
+const BADGE_BACKOFF_MS = [5000, 10000, 30000];
+const MAX_BADGE_FAILURES = 5;
 // 运行记录里有排队/运行中的任务时，面板打开期间自动刷新（终态后自动停）。
 const RUN_POLL_MS = 3000;
 const MAX_DIFF_ROWS = 400;
@@ -236,6 +239,124 @@ function grantBridge() {
   return null;
 }
 
+/* =====================================================================
+ * 两步确认弹窗（浏览器与 webview 共用；值班与会话蒸馏共用）
+ *
+ * 服务端在缺少 confirm 时返回 409 {confirm_required, actions, version,
+ * proposal_hash}；本弹窗把动作清单交给人核对，只有「确认落盘」才带
+ * confirm=true 重试。取消不发任何写请求。
+ * ===================================================================== */
+const CONFIRM_STYLE_ID = 'kwey-confirm-style';
+
+function injectConfirmStyle() {
+  if (document.getElementById(CONFIRM_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = CONFIRM_STYLE_ID;
+  style.textContent = `
+.kwey-confirm {
+  position: fixed; inset: 0; z-index: 4000; display: flex; align-items: center;
+  justify-content: center; background: rgba(0, 0, 0, .45); padding: 24px;
+}
+.kwey-confirm__panel {
+  width: min(520px, 94vw); max-height: 82vh; overflow: auto;
+  background: var(--bg-panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: 16px 18px; box-shadow: 0 18px 48px rgba(0,0,0,.35);
+}
+.kwey-confirm__title { margin: 0 0 8px; font-size: var(--fs-md); }
+.kwey-confirm__message { margin: 0 0 10px; font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.7; }
+.kwey-confirm__list {
+  margin: 0 0 10px; padding: 8px 10px; list-style: none; max-height: 34vh; overflow: auto;
+  border: 1px solid var(--border-faint); border-radius: var(--radius-sm);
+  background: var(--bg-input); font-size: var(--fs-xs); line-height: 1.9;
+}
+.kwey-confirm__list li { display: flex; gap: 8px; }
+.kwey-confirm__action { flex: none; color: var(--text-dim); }
+.kwey-confirm__path { font-family: var(--font-mono); word-break: break-all; }
+.kwey-confirm__note { margin: 0 0 12px; font-size: var(--fs-xs); color: var(--text-dim); line-height: 1.6; }
+.kwey-confirm__actions { display: flex; justify-content: flex-end; gap: 8px; }
+`;
+  document.head.appendChild(style);
+}
+
+/**
+ * @param {{title?: string, message?: string, actions?: Array<object>, version?: number|null, confirmText?: string}} opts
+ * @returns {Promise<boolean>} 确认 true；取消 / Esc / 点遮罩 false
+ */
+export function confirmApplyActions(opts = {}) {
+  injectConfirmStyle();
+  return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
+    const overlay = document.createElement('div');
+    overlay.className = 'kwey-confirm';
+    overlay.innerHTML = `
+      <div class="kwey-confirm__panel" role="dialog" aria-modal="true" aria-labelledby="kwey-confirm-title">
+        <h3 class="kwey-confirm__title" id="kwey-confirm-title">确认落盘</h3>
+        <p class="kwey-confirm__message"></p>
+        <ul class="kwey-confirm__list"></ul>
+        <p class="kwey-confirm__note"></p>
+        <div class="kwey-confirm__actions">
+          <button type="button" class="btn kwey-confirm__cancel">取消</button>
+          <button type="button" class="btn btn--primary kwey-confirm__ok">确认落盘</button>
+        </div>
+      </div>`;
+    const panel = overlay.firstElementChild;
+    const titleEl = panel.querySelector('.kwey-confirm__title');
+    const msgEl = panel.querySelector('.kwey-confirm__message');
+    const listEl = panel.querySelector('.kwey-confirm__list');
+    const noteEl = panel.querySelector('.kwey-confirm__note');
+    const cancelBtn = panel.querySelector('.kwey-confirm__cancel');
+    const okBtn = panel.querySelector('.kwey-confirm__ok');
+
+    titleEl.textContent = opts.title || '确认落盘';
+    msgEl.textContent = opts.message || '以下改动将在你确认后写入本地笔记。';
+    cancelBtn.textContent = opts.cancelText || '取消';
+    okBtn.textContent = opts.confirmText || '确认落盘';
+
+    const actions = Array.isArray(opts.actions) ? opts.actions : [];
+    for (const action of actions.slice(0, 20)) {
+      const row = document.createElement('li');
+      row.appendChild(el('span', 'kwey-confirm__action', ACTION_LABEL[action.action] || action.action || '修改'));
+      const path = str(action.path) || '—';
+      row.appendChild(el('span', 'kwey-confirm__path', action.target ? `${path} → ${action.target}` : path));
+      listEl.appendChild(row);
+    }
+    if (!actions.length) listEl.appendChild(el('li', null, '（服务端未返回动作明细）'));
+    if (actions.length > 20) listEl.appendChild(el('li', null, `… 其余 ${actions.length - 20} 项省略`));
+
+    const stamp = opts.version == null ? '' : `仅对 v${opts.version} 生效；`;
+    noteEl.textContent = `${stamp}服务端会在写入前重新校验版本与哈希，磁盘已变化时整组拒绝，不会静默合并。`;
+
+    let settled = false;
+    const close = (ok) => {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      try { if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus({ preventScroll: true }); } catch { /* 已卸载 */ }
+      resolve(ok);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); return; }
+      if (e.key === 'Enter' && e.target !== cancelBtn) { e.preventDefault(); e.stopPropagation(); close(true); return; }
+      if (e.key !== 'Tab') return;
+      const focusables = [cancelBtn, okBtn];
+      const idx = focusables.indexOf(document.activeElement);
+      e.preventDefault();
+      const next = e.shiftKey
+        ? focusables[(idx - 1 + focusables.length) % focusables.length]
+        : focusables[(idx + 1) % focusables.length];
+      next.focus();
+    };
+    document.addEventListener('keydown', onKey, true);
+    overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(false); });
+    cancelBtn.addEventListener('click', () => close(false));
+    okBtn.addEventListener('click', () => close(true));
+
+    document.body.appendChild(overlay);
+    cancelBtn.focus();
+  });
+}
+
 export const dutyApi = {
   async overview() {
     return normalizeOverview(await api.get(BASE));
@@ -268,9 +389,10 @@ export const dutyApi = {
 
   /**
    * approve 仅对传入的 version / proposal_hash 生效。
-   * 若后端最终把 decision 字段定为 approve/reject 布尔，只需改这里。
+   * 不带 approvalGrant 时后端返回 409 confirm_required（携带待确认动作）；
+   * 人工确认后带 confirm=true 重试，由服务端签发一次性 grant 并落盘。
    */
-  async decide(id, { version, proposalHash, decision, reason = '', approvalGrant = null } = {}) {
+  async decide(id, { version, proposalHash, decision, reason = '', approvalGrant = null, confirm = false } = {}) {
     const body = {
       version,
       proposal_hash: proposalHash,
@@ -278,6 +400,7 @@ export const dutyApi = {
       reason,
     };
     if (decision === 'approve' && approvalGrant) body.approval_grant = approvalGrant;
+    if (decision === 'approve' && confirm) body.confirm = true;
     return normalizeDecision(await api.post(`${BASE}/proposals/${encodeURIComponent(id)}/decision`, body));
   },
 
@@ -387,6 +510,9 @@ let initialized = false;
 let pollTimer = null;
 let runPollTimer = null;
 let detailSeq = 0;
+/** 徽标状态：ok（正常）/ error（读取失败，显示「!」）/ unknown。 */
+let badgeState = 'ok';
+let badgeFailures = 0;
 
 /* =====================================================================
  * 三、通用 DOM 辅助（所有动态文本走 textContent）
@@ -634,9 +760,12 @@ export function initDuty() {
 
 export function openDuty() {
   ensureDom();
+  // 用户主动打开面板：恢复因连续失败而停止的轮询。
+  badgeFailures = 0;
   if (dt.open) {
     dom.tabs.find((b) => b.dataset.tab === dt.tab)?.focus();
     loadTab({ force: true });
+    resumeBadgePolling();
     return;
   }
   dt.open = true;
@@ -645,8 +774,7 @@ export function openDuty() {
   render();
   dom.tabs.find((b) => b.dataset.tab === dt.tab)?.focus();
   loadTab({ force: true });
-  refreshBadge().catch(() => {});
-  startPolling();
+  resumeBadgePolling();
 }
 
 export function closeDuty() {
@@ -707,26 +835,36 @@ function ensureRibbonBadge() {
 
 function updateBadges() {
   const n = dt.pendingCount;
-  const show = typeof n === 'number' && n > 0;
-  const text = show ? (n > 99 ? '99+' : String(n)) : '';
+  const errored = badgeState === 'error';
+  const show = errored || (typeof n === 'number' && n > 0);
+  const text = errored ? '!' : (n > 99 ? '99+' : String(n));
 
   const badge = ensureRibbonBadge();
   if (badge) {
     badge.classList.toggle('hidden', !show);
+    badge.classList.toggle('ribbon__badge--error', errored);
     badge.textContent = text;
   }
 
   const btn = $('#btn-duty');
   if (btn) {
-    const label = show ? `值班：${n} 个待审提案` : '值班：职责 / 待审 / 运行记录';
+    const label = errored
+      ? '值班：状态未知（读取失败，点击重试）'
+      : (show ? `值班：${n} 个待审提案` : '值班：职责 / 待审 / 运行记录');
     btn.setAttribute('aria-label', label);
-    btn.dataset.tip = show ? `值班 · ${n} 个待审` : '值班';
+    btn.dataset.tip = errored ? '值班 · 状态未知' : (show ? `值班 · ${n} 个待审` : '值班');
   }
 
   if (dom && dom.tabCount) {
-    dom.tabCount.classList.toggle('hidden', !show);
+    dom.tabCount.classList.toggle('hidden', !show || errored);
     dom.tabCount.textContent = text;
   }
+}
+
+function setBadgeState(state) {
+  badgeState = state === 'error' ? 'error' : 'ok';
+  if (badgeState === 'error') dt.pendingCount = null;
+  updateBadges();
 }
 
 function setPendingCount(n) {
@@ -747,6 +885,8 @@ async function refreshBadge() {
     dt.overview = ov;
     dt.unavailable = false;
     dt.paused = !!ov.runtime.paused;
+    badgeFailures = 0;
+    setBadgeState('ok');
     if (ov.pendingCount != null) {
       setPendingCount(ov.pendingCount);
     } else {
@@ -755,11 +895,38 @@ async function refreshBadge() {
   } catch (err) {
     if (err && err.code === 404) {
       dt.unavailable = true;
+      badgeFailures = 0;
       setPendingCount(0);
       stopPolling();
       if (dt.open) render();
+      return;
     }
+    // 读取失败不能伪装成「待审」：标记错误徽标，并指数退避。
+    badgeFailures += 1;
+    setBadgeState('error');
+    if (dt.open) render();
   }
+  scheduleBadgePoll();
+}
+
+/** 只有失败才按 5s → 10s → 30s 退避；连续 5 次失败后停，等用户操作。 */
+function scheduleBadgePoll() {
+  stopPolling();
+  if (dt.unavailable || badgeFailures >= MAX_BADGE_FAILURES) return;
+  const delay = badgeFailures === 0
+    ? BADGE_POLL_MS
+    : BADGE_BACKOFF_MS[Math.min(badgeFailures - 1, BADGE_BACKOFF_MS.length - 1)];
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    if (document.visibilityState === 'visible') refreshBadge().catch(() => {});
+    else scheduleBadgePoll();
+  }, delay);
+}
+
+/** 用户主动打开面板 / 点重试：清零失败计数并恢复轮询。 */
+function resumeBadgePolling() {
+  badgeFailures = 0;
+  refreshBadge().catch(() => {});
 }
 
 async function syncCountFromProposals() {
@@ -769,14 +936,11 @@ async function syncCountFromProposals() {
 }
 
 function startPolling() {
-  stopPolling();
-  pollTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') refreshBadge().catch(() => {});
-  }, BADGE_POLL_MS);
+  scheduleBadgePoll();
 }
 
 function stopPolling() {
-  if (pollTimer) clearInterval(pollTimer);
+  if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
 }
 
@@ -1425,7 +1589,8 @@ function actionsSection(d) {
     && dt.result.proposalId === d.id
     && ['applied', 'partial', 'uncertain'].includes(dt.result.status);
   const canDecide = (d.status === 'pending' || d.status === 'stale') && !decided;
-  const canApprove = d.status === 'pending' && !d.versionChanged && !dt.paused && bridgeReady && !decided;
+  // 浏览器与 webview 一致：批准按钮始终可用（原生桥只是快速路径）。
+  const canApprove = d.status === 'pending' && !d.versionChanged && !dt.paused && !decided;
 
   const actions = el('div', 'duty-detail__actions');
 
@@ -1440,17 +1605,19 @@ function actionsSection(d) {
   approveBtn.type = 'button';
   approveBtn.id = 'duty-detail-approve';
   approveBtn.disabled = !canApprove || dt.decisionBusy;
-  if (!bridgeReady) approveBtn.title = '浏览器模式不能批准：需要桌面端一次性审批凭据';
-  else if (d.versionChanged || d.status === 'stale') approveBtn.title = '基准版本已变化，不能批准';
+  if (d.versionChanged || d.status === 'stale') approveBtn.title = '基准版本已变化，不能批准';
   else if (dt.paused) approveBtn.title = '已暂停，不能批准';
+  else approveBtn.title = bridgeReady
+    ? '先弹出原生确认，再写入（仅当前版本）'
+    : '先列出改动并请你确认，再写入（仅当前版本）';
   actions.appendChild(approveBtn);
 
   section.appendChild(actions);
 
-  let hintText = '批准会重新校验版本与权限，并逐项应用；失败项不会自动重跑。';
-  if (!bridgeReady) hintText = '批准需要桌面端原生确认与一次性凭据；当前为浏览器/只读模式，只能预览或拒绝。';
-  else if (d.versionChanged || d.status === 'stale') hintText = '基准版本已变化，必须先让职责重新生成提案。';
+  let hintText = '批准会先列出将写入的改动，确认后服务端重新校验版本与权限；失败项不会自动重跑。';
+  if (d.versionChanged || d.status === 'stale') hintText = '基准版本已变化，必须先让职责重新生成提案。';
   else if (dt.paused) hintText = '值班已暂停，恢复前不能批准。';
+  else if (bridgeReady) hintText = '批准先走桌面原生确认；原生确认不可用或取消时，退回应用内两步确认。';
   section.appendChild(el('p', 'duty-hint', hintText));
 
   return section;
@@ -1527,6 +1694,7 @@ function runStatusChip(run) {
 
 function runRow(run) {
   const row = el('div', 'duty-run');
+  if (run.id) row.dataset.runKey = run.id;
 
   const head = el('div', 'duty-run__head');
   head.appendChild(runStatusChip(run));
@@ -1562,7 +1730,31 @@ function runRow(run) {
 function captureRunsFocus() {
   if (!dom || !dom.body) return null;
   const active = document.activeElement;
-  const state = { scrollTop: dom.body.scrollTop, kind: null, id: null };
+  const scrollTop = dom.body.scrollTop;
+  const max = dom.body.scrollHeight - dom.body.clientHeight;
+  const state = {
+    scrollTop,
+    ratio: max > 0 ? scrollTop / max : 0,
+    anchorKey: null,
+    anchorDelta: 0,
+    kind: null,
+    id: null,
+  };
+
+  // 锚点恢复：记录第一个可见行的 key 与该行内的像素偏移；
+  // 行高变化时按行定位，不会被累计误差带偏。
+  const bodyTop = dom.body.getBoundingClientRect().top;
+  for (const row of $all('.duty-run', dom.body)) {
+    const top = row.getBoundingClientRect().top - bodyTop + scrollTop;
+    if (top + row.offsetHeight > scrollTop + 1) {
+      if (row.dataset.runKey) {
+        state.anchorKey = row.dataset.runKey;
+        state.anchorDelta = scrollTop - top;
+      }
+      break;
+    }
+  }
+
   if (!active || !dom.body.contains(active)) return state;
   if (active.dataset && active.dataset.runProposal) {
     state.kind = 'proposal';
@@ -1575,7 +1767,26 @@ function captureRunsFocus() {
 
 function restoreRunsFocus(state) {
   if (!dom || !dom.body || !state) return;
-  dom.body.scrollTop = state.scrollTop || 0;
+  let restored = false;
+  if (state.anchorKey) {
+    // 重绘后先归零，再按锚点行在内容中的位置 + 行内偏移恢复。
+    dom.body.scrollTop = 0;
+    const row = $all('.duty-run', dom.body)
+      .find((item) => item.dataset.runKey === state.anchorKey);
+    if (row) {
+      const bodyTop = dom.body.getBoundingClientRect().top;
+      const top = row.getBoundingClientRect().top - bodyTop + dom.body.scrollTop;
+      dom.body.scrollTop = Math.max(0, top + (state.anchorDelta || 0));
+      restored = true;
+    }
+  }
+  if (!restored) {
+    // 回退：按比例恢复，避免锚点行被筛选/截断后跳到顶部。
+    const max = dom.body.scrollHeight - dom.body.clientHeight;
+    dom.body.scrollTop = max > 0
+      ? Math.round((state.ratio || 0) * max)
+      : (state.scrollTop || 0);
+  }
   let target = null;
   if (state.kind === 'proposal' && state.id) {
     const selector = `[data-run-proposal="${String(state.id).replace(/"/g, '\\"')}"]`;
@@ -1767,33 +1978,64 @@ async function pauseAll() {
 async function approveProposal() {
   const d = dt.detail;
   if (!d || dt.decisionBusy) return;
-  const ok = await askConfirm({
-    title: '批准并应用',
-    message: `将应用提案 ${d.id}（v${d.version == null ? '—' : d.version}），影响 ${d.filesCount == null ? d.manifest.length : d.filesCount} 个文件。批准只对这一版本生效；服务端会在写入前重新校验版本，若磁盘已变化会拒绝并标记过期。`,
-    confirmText: '批准',
-  });
-  if (!ok) return;
 
   dt.decisionBusy = true;
   dt.actionError = null;
   dt.conflict = null;
   render();
   try {
-    const grant = await dutyApi.requestApprovalGrant({
-      proposalId: d.id,
-      version: d.version,
-      proposalHash: d.hash,
-    });
-    if (!grant) {
-      dt.actionError = { code: 403, message: '未获得桌面端一次性审批凭据；浏览器模式不能批准。' };
-      return;
+    // 快速路径：桌面原生桥可用时，原生确认框确认后直接带 grant 应用。
+    if (grantBridge()) {
+      let grant = null;
+      try {
+        grant = await dutyApi.requestApprovalGrant({
+          proposalId: d.id,
+          version: d.version,
+          proposalHash: d.hash,
+        });
+      } catch { /* 桥异常 → 退回应用内两步确认 */ }
+      if (grant) {
+        const res = await dutyApi.decide(d.id, {
+          version: d.version,
+          proposalHash: d.hash,
+          decision: 'approve',
+          approvalGrant: grant,
+        });
+        applyDecisionResult(res, 'approve');
+        return;
+      }
+      // 原生确认不可用 / 被取消 → 退回应用内两步确认（取消两次仍然什么都不写）。
     }
-    const res = await dutyApi.decide(d.id, {
-      version: d.version,
-      proposalHash: d.hash,
-      decision: 'approve',
-      approvalGrant: grant,
-    });
+
+    // 标准路径（浏览器与 webview 通用）：先请求确认预览，再带 confirm 落盘。
+    let res = null;
+    try {
+      res = await dutyApi.decide(d.id, {
+        version: d.version,
+        proposalHash: d.hash,
+        decision: 'approve',
+      });
+    } catch (err) {
+      const confirmData = err && err.code === 409 ? err.data : null;
+      if (!confirmData || confirmData.confirm_required !== true) throw err;
+      const ok = await confirmApplyActions({
+        title: '批准提案并写入',
+        message: `将应用提案 ${d.id} 的以下改动，全部经 VaultService 统一写路径。`,
+        actions: confirmData.actions || [],
+        version: confirmData.version,
+        confirmText: '确认落盘',
+      });
+      if (!ok) {
+        toast('已取消：没有写入任何文件', 'info', 2200);
+        return;
+      }
+      res = await dutyApi.decide(d.id, {
+        version: confirmData.version ?? d.version,
+        proposalHash: confirmData.proposal_hash ?? d.hash,
+        decision: 'approve',
+        confirm: true,
+      });
+    }
     applyDecisionResult(res, 'approve');
   } catch (err) {
     handleDecisionError(err);
@@ -1934,6 +2176,7 @@ function ensureDom() {
 
   dom.closeBtn.addEventListener('click', closeDuty);
   dom.refreshBtn.addEventListener('click', () => {
+    badgeFailures = 0;
     refreshBadge().catch(() => {});
     if (dt.detail) fetchDetail(dt.detail.id, { reset: false }).catch(() => {});
     else loadTab({ force: true });
@@ -2124,6 +2367,7 @@ function injectStyle() {
   font-size: 9px; line-height: 14px; text-align: center; font-weight: 700; pointer-events: none;
 }
 .ribbon__btn--badged { position: relative; }
+.ribbon__badge--error { background: var(--broken, #c0392b); color: #fff; }
 .duty-banner {
   margin: 10px 14px 0; padding: 8px 10px; border: 1px solid var(--border);
   border-left: 3px solid var(--text-dim); border-radius: var(--radius-sm);

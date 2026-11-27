@@ -50,6 +50,7 @@ import { initDiagnose } from './diagnose.js';
 import { initCapture, openCapture } from './capture.js';
 import { initInbox } from './inbox.js';
 import { initDuty } from './duty.js';
+import { initDistill } from './distill.js';
 import * as provenance from './provenance.js';
 import * as freshness from './freshness.js';
 import * as viewer from './viewer.js';
@@ -212,6 +213,7 @@ async function startVaultUI() {
   initCapture();
   initInbox();
   initDuty();
+  initDistill();
   initPulse();
   hotkeys.refresh();
   shell.onVaultReady();

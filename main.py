@@ -144,9 +144,11 @@ def run_server_mode(app, port: int, open_browser: bool) -> None:
 class KweyBridge:
     """pywebview js_api 桥：前端经 window.pywebview.api.* 调用。
 
-    桌面原生审批桥：值班提案的 approve 必须由用户在本机原生确认框确认后，
-    才签发绑定 proposal 版本 / 哈希 / vault generation 的一次性 grant（60 秒、
-    仅可消费一次）。纯 ``--server`` 模式不加载 pywebview，因此没有签发入口。
+    桌面原生审批桥：值班提案 / 会话草案的 approve 可由用户在本机原生确认框
+    确认后签发绑定版本 / 哈希 / vault generation 的一次性 grant（60 秒、仅可
+    消费一次）。它现在是**快速路径**：浏览器模式下前端改用决策端点的两步
+    确认（``409 confirm_required`` → ``confirm: true``），两条路径共用同一
+    授权表与同一 VaultService 写入链路。仅 ``--server`` 模式不加载 pywebview。
     """
 
     def pick_folder(self):

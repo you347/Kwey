@@ -1,10 +1,11 @@
 """一次性审批凭据（INNOVATION-PLAN §4.9）。
 
-- 只有**桌面主进程原生确认桥**（main.py 的 pywebview js_api）能签发 grant；
-  HTTP 端点不提供签发入口，普通 Agent token 无法自行批准。
+- 签发只能发生在**人类显式确认之后**：桌面主进程原生确认桥，或 HTTP 决策
+  端点在收到 ``confirm: true`` 且 version / hash 与当前提案一致时自行签发。
+  普通读取（GET）与缺少显式确认的请求永远拿不到 grant。
 - grant 绑定 proposal_id / version / proposal_hash / vault_generation，
-  默认 60 秒有效，仅可消费一次；消费即删除。
-- 纯 ``--server`` 模式没有原生桥 → 前端拿不到 grant → apply 默认关闭。
+  默认 60 秒有效，仅可消费一次；消费即删除；因此「批准」无法被复用或跨版本使用。
+- 纯 ``--server`` 模式同样走两步确认，行为与桌面 webview 一致。
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ class ApprovalGrants:
         ttl: float = GRANT_TTL_SECONDS,
         now: Optional[float] = None,
     ) -> str:
-        """签发一次性 grant；调用方必须是桌面原生确认桥。"""
+        """签发一次性 grant；调用方必须在人类显式确认之后（原生桥或两步确认端点）。"""
         moment = self._now(now)
         grant = secrets.token_urlsafe(24)
         with self._lock:

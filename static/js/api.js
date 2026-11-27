@@ -11,10 +11,12 @@ function localToken() {
 }
 
 export class ApiError extends Error {
-  constructor(code, message) {
+  /** @param {number} code @param {string} message @param {any} [data] 服务端 data（如 409 confirm_required） */
+  constructor(code, message, data = null) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -89,10 +91,12 @@ async function request(method, path, { query = null, body = undefined, form = nu
     if (await renewToken()) out = await sendOnce(url, buildOpts());
   }
   if (!out.ok) {
-    // FastAPI HTTPException 返回 {detail}，统一透出真实原因
+    // FastAPI HTTPException 返回 {detail}，统一透出真实原因；data 保留业务载荷
+    // （例如两步审批的 409 {confirm_required, actions, version, proposal_hash}）。
     throw new ApiError(
       out.payload.code ?? out.status,
       out.payload.message || out.payload.detail || out.payload.statusText || '请求失败',
+      out.payload.data ?? null,
     );
   }
   return out.payload.data;

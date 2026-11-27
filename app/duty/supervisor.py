@@ -431,7 +431,8 @@ class DutySupervisor:
                 "model": model,
                 "ai_ready": configured,
                 "mode": self.mode,
-                "apply_enabled": self.mode == "desktop",
+                # 两步人工确认在浏览器与桌面一致可用；grant 仍一次性且绑定版本/哈希。
+                "apply_enabled": True,
                 "note": "暂停后不再调度或应用" if self.runtime.paused else "",
             },
             "pending_count": len(pending),
@@ -584,7 +585,7 @@ class DutySupervisor:
         }
 
     def issue_grant(self, proposal_id: str) -> Optional[str]:
-        """桌面原生桥确认后签发一次性 grant；HTTP 端点不得调用。"""
+        """人类显式确认后签发一次性 grant（原生桥或两步确认端点）；绑定当前版本/哈希。"""
         context = self.grant_context(proposal_id)
         if context is None:
             return None
@@ -619,7 +620,7 @@ class DutySupervisor:
         }
 
     def issue_session_grant(self, draft_id: str) -> Optional[str]:
-        """桌面原生桥确认后签发会话草案 grant；HTTP 端点不得调用。"""
+        """人类显式确认后签发会话草案 grant（原生桥或两步确认端点）。"""
         context = self.session_grant_context(draft_id)
         if context is None:
             return None

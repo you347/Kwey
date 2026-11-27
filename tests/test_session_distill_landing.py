@@ -186,13 +186,18 @@ class TestSessionApi:
         assert body["candidates"]["constraints"]
         assert body["build_hash"].startswith("sha256:")
 
-        # 没有桌面 grant → 403，且不落笔记
+        # 没有 grant 且没有显式 confirm → 409 + 确认预览，且不落笔记
         denied = client.post(
             f"/api/session/drafts/{draft_id}/decision",
             json={"decision": "approve"},
             headers=headers,
         )
-        assert denied.status_code == 403
+        assert denied.status_code == 409, denied.text
+        preview = denied.json()["data"]
+        assert preview["confirm_required"] is True
+        assert preview["version"] == body["version"]
+        assert preview["proposal_hash"] == body["build_hash"]
+        assert preview["actions"]
         assert not (vault.paths.root / "notes" / "蒸馏").exists()
 
         grant = deps.require_duty_supervisor().issue_session_grant(draft_id)
@@ -217,6 +222,74 @@ class TestSessionApi:
         again = client.post(
             f"/api/session/drafts/{draft_id}/decision",
             json={"decision": "approve"},
+            headers=headers,
+        )
+        assert again.status_code == 200, again.text
+        assert again.json()["data"]["duplicate"] is True
+        assert len(_md_files(vault.paths.root)) == count
+
+    def test_confirm_true_approves_and_writes_notes(self, client, vault):
+        headers = _headers(client)
+        draft = client.post(
+            "/api/session/drafts", json={"payload": _payload()}, headers=headers
+        ).json()["data"]
+        detail = client.get(f"/api/session/drafts/{draft['draft_id']}", headers=headers)
+        body = detail.json()["data"]
+        before = _md_files(vault.paths.root)
+
+        response = client.post(
+            f"/api/session/drafts/{draft['draft_id']}/decision",
+            json={
+                "decision": "approve",
+                "version": body["version"],
+                "build_hash": body["build_hash"],
+                "confirm": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()["data"]
+        assert result["status"] == "approved"
+        assert len(result["notes"]) == 2
+        assert len(_md_files(vault.paths.root)) == len(before) + 2
+        for item in result["notes"]:
+            assert (vault.paths.root / item["path"]).is_file()
+
+    def test_confirm_with_stale_build_hash_is_409_without_write(self, client, vault):
+        headers = _headers(client)
+        draft = client.post(
+            "/api/session/drafts", json={"payload": _payload()}, headers=headers
+        ).json()["data"]
+        before = _md_files(vault.paths.root)
+        response = client.post(
+            f"/api/session/drafts/{draft['draft_id']}/decision",
+            json={
+                "decision": "approve",
+                "build_hash": "sha256:stale",
+                "confirm": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 409
+        assert len(_md_files(vault.paths.root)) == len(before)
+        assert not (vault.paths.root / "notes" / "蒸馏").exists()
+
+    def test_confirm_cannot_be_replayed(self, client, vault):
+        headers = _headers(client)
+        draft = client.post(
+            "/api/session/drafts", json={"payload": _payload()}, headers=headers
+        ).json()["data"]
+        first = client.post(
+            f"/api/session/drafts/{draft['draft_id']}/decision",
+            json={"decision": "approve", "confirm": True},
+            headers=headers,
+        )
+        assert first.status_code == 200, first.text
+        count = len(_md_files(vault.paths.root))
+        # 终态幂等：重复确认返回 duplicate，不建新笔记。
+        again = client.post(
+            f"/api/session/drafts/{draft['draft_id']}/decision",
+            json={"decision": "approve", "confirm": True},
             headers=headers,
         )
         assert again.status_code == 200, again.text

@@ -1,8 +1,18 @@
 """值班 Agent API（INNOVATION-PLAN §4.9）。
 
 统一 ``{code,data,message}`` 信封；全部端点经 ``guard.require_token``：
-读取 read，写配置/试跑/决策 write。批准额外要求**桌面原生桥**签发的一次性
-approval_grant —— HTTP 端点不提供签发入口，纯 ``--server`` 模式因此默认不可 apply。
+读取 read，写配置/试跑/决策 write。
+
+批准采用两步确认，浏览器与桌面 webview 行为一致：
+
+1. ``decision=approve`` 且不带 ``approval_grant``：返回 ``409`` +
+   ``data.confirm_required=true``（含动作清单 / version / proposal_hash），
+   **不写入**；前端据此渲染应用内确认框。
+2. 同一端点带 ``confirm=true`` 且 version / proposal_hash 与当前提案一致：
+   服务端自行签发一次性 grant 并立即消费、落盘；版本或哈希不符返回 409。
+
+兼容旧客户端：仍可携带桌面原生桥签发的 ``approval_grant``，行为不变。
+grant 始终一次性、绑定 proposal_id + version + proposal_hash。
 """
 
 from __future__ import annotations
@@ -10,6 +20,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.api import deps
@@ -39,6 +50,8 @@ class DecisionRequest(BaseModel):
     decision: str
     reason: str = ""
     approval_grant: Optional[str] = None
+    # 两步确认：显式人工确认后由服务端签发一次性 grant（仍绑定版本/哈希）。
+    confirm: bool = False
 
 
 class PauseRequest(BaseModel):
@@ -64,6 +77,21 @@ def _translate(exc: Exception) -> HTTPException:
     if isinstance(exc, (DutyPolicyError, DutyRecipeError, ValueError)):
         return HTTPException(status_code=400, detail=str(exc))
     return HTTPException(status_code=500, detail=f"值班服务错误: {exc}")
+
+
+def _confirm_required(context: Dict[str, Any], *, message: str) -> JSONResponse:
+    """409 + 确认预览：前端据此渲染确认框，此时尚未写入任何文件。"""
+    data = {
+        "confirm_required": True,
+        "actions": list(context.get("actions") or []),
+        "version": context.get("version"),
+        "proposal_hash": str(context.get("proposal_hash") or ""),
+    }
+    if context.get("proposal_id"):
+        data["proposal_id"] = str(context["proposal_id"])
+    return JSONResponse(
+        status_code=409, content={"code": 409, "data": data, "message": message}
+    )
 
 
 # ---------------------------------------------------------------------- 概览
@@ -178,18 +206,33 @@ async def duty_decision(proposal_id: str, req: DecisionRequest, request: Request
         except Exception as exc:  # noqa: BLE001
             raise _translate(exc) from exc
 
-    # approve：必须持有桌面原生桥签发的一次性 grant。
-    if not req.approval_grant:
-        raise HTTPException(
-            status_code=403,
-            detail="批准需要桌面端一次性审批凭据；纯 --server 模式仅支持预览",
-        )
+    # approve：两步确认。旧客户端仍可携带原生桥签发的一次性 grant。
+    grant = req.approval_grant
+    if not grant:
+        context = supervisor.grant_context(proposal_id)
+        if context is None:
+            proposal = supervisor.store.get_proposal(proposal_id)
+            if proposal is None:
+                raise HTTPException(status_code=404, detail=f"提案不存在: {proposal_id}")
+            raise HTTPException(status_code=409, detail="提案当前状态不可批准，请刷新后重试")
+        if not req.confirm:
+            return _confirm_required(
+                context, message="批准需要人工确认：请核对将应用的改动后再次提交 confirm"
+            )
+        # 只对当前版本/哈希签发；不匹配直接 409，不写任何文件。
+        if int(req.version) != int(context["version"]):
+            raise HTTPException(status_code=409, detail="提案版本已变化，请重新载入")
+        if req.proposal_hash and str(req.proposal_hash) != str(context["proposal_hash"]):
+            raise HTTPException(status_code=409, detail="提案哈希已变化，请重新载入")
+        grant = supervisor.issue_grant(proposal_id)
+        if not grant:
+            raise HTTPException(status_code=409, detail="提案当前状态不可批准，请刷新后重试")
     try:
         result = supervisor.applier.apply(
             proposal_id,
             version=int(req.version),
             proposal_hash=req.proposal_hash,
-            grant=req.approval_grant,
+            grant=grant,
         )
         if result.get("status") in ("applied", "partial"):
             try:

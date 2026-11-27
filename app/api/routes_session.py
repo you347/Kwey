@@ -1,8 +1,10 @@
 """跨 Agent 会话蒸馏草案：预览、提交、人工确认落地（C §6.2 / §6.6 D7–D8）。
 
 - 预览 / 提交复用 ``kwey.session.distill`` 的校验与提取，不新增 contract 工具。
-- 确认入口复用 A 的人工审批边界：批准必须持有桌面原生桥签发的一次性
-  ``ApprovalGrants`` 凭据（与值班提案同一授权表），HTTP 端点不能自行签发。
+- 确认入口与值班提案共用同一人工审批边界，但改为两步：先返回
+  ``409 confirm_required``（动作清单 / version / build_hash），人类显式
+  ``confirm=true`` 后才由服务端签发一次性 grant（仍绑定 draft_id + version +
+  build_hash），随后消费并落盘；旧的原生桥 grant 路径保持兼容。
 - 批准后由 ``approve_draft`` 经 VaultService 统一写路径创建最小证据笔记与
   蒸馏笔记；状态机 pending_review → approved / rejected / expired 幂等。
 - 过期草案在读取时即清理引用段，之后不可恢复、不可批准。
@@ -13,6 +15,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.agent import session_distill as sd
@@ -33,6 +36,8 @@ class DraftDecisionRequest(BaseModel):
     build_hash: str = ""
     reason: str = ""
     approval_grant: Optional[str] = None
+    # 两步确认：显式人工确认后由服务端签发一次性 grant。
+    confirm: bool = False
 
 
 def _ok(data: Any) -> Dict[str, Any]:
@@ -55,6 +60,22 @@ def _translate(exc: Exception) -> HTTPException:
     if isinstance(exc, GrantError):
         return HTTPException(status_code=exc.code, detail=str(exc))
     return HTTPException(status_code=500, detail=f"会话蒸馏错误: {exc}")
+
+
+def _confirm_required(context: Dict[str, Any], *, message: str) -> JSONResponse:
+    """409 + 确认预览：此时尚未创建任何笔记。"""
+    build_hash = str(context.get("proposal_hash") or "")
+    data = {
+        "confirm_required": True,
+        "actions": list(context.get("actions") or []),
+        "version": context.get("version"),
+        "proposal_hash": build_hash,
+        "build_hash": build_hash,
+        "draft_id": str(context.get("draft_id") or ""),
+    }
+    return JSONResponse(
+        status_code=409, content={"code": 409, "data": data, "message": message}
+    )
 
 
 # ---------------------------------------------------------------------- 预览 / 草案
@@ -119,7 +140,7 @@ async def draft_detail(draft_id: str, request: Request):
 # ---------------------------------------------------------------------- 决策
 @router.post("/drafts/{draft_id}/decision")
 async def draft_decision(draft_id: str, req: DraftDecisionRequest, request: Request):
-    """拒绝只改队列状态；批准必须持有 A 的一次性审批 grant 并经 VaultService 落笔记。"""
+    """拒绝只改队列状态；批准走两步确认，确认后经 VaultService 落笔记。"""
     record = require_token(request, "write")
     decision = str(req.decision or "").strip().lower()
     if decision not in ("approve", "reject"):
@@ -155,12 +176,6 @@ async def draft_decision(draft_id: str, req: DraftDecisionRequest, request: Requ
     if status == sd.STATUS_EXPIRED:
         raise HTTPException(status_code=410, detail="草案已过期，不可恢复")
 
-    if not req.approval_grant:
-        raise HTTPException(
-            status_code=403,
-            detail="批准需要桌面端一次性审批凭据；纯 --server 模式仅支持预览",
-        )
-
     version = int(draft.get("version") or 1)
     if req.version is not None and int(req.version) != version:
         raise HTTPException(status_code=409, detail="草案版本已变化，请重新载入")
@@ -169,9 +184,29 @@ async def draft_decision(draft_id: str, req: DraftDecisionRequest, request: Requ
         raise HTTPException(status_code=409, detail="构建 hash 已变化，请重新载入草案")
 
     supervisor = deps.require_duty_supervisor()
+    grant = req.approval_grant
+    if not grant:
+        try:
+            context = supervisor.session_grant_context(draft_id)
+        except Exception as exc:  # noqa: BLE001
+            raise _translate(exc) from exc
+        if context is None:
+            raise HTTPException(status_code=409, detail="草案当前状态不可批准，请刷新后重试")
+        if not req.confirm:
+            return _confirm_required(
+                context, message="批准需要人工确认：请核对将创建的笔记后再次提交 confirm"
+            )
+        # 只对当前版本 / 构建 hash 签发；不匹配直接 409，不写任何笔记。
+        if context.get("version") is not None and int(req.version or version) != int(
+            context["version"]
+        ):
+            raise HTTPException(status_code=409, detail="草案版本已变化，请重新载入")
+        grant = supervisor.issue_session_grant(draft_id)
+        if not grant:
+            raise HTTPException(status_code=409, detail="草案当前状态不可批准，请刷新后重试")
     try:
         supervisor.consume_session_grant(
-            req.approval_grant,
+            grant,
             draft_id=draft_id,
             version=version,
             build_hash=current,

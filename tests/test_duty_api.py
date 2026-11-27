@@ -94,7 +94,8 @@ def test_overview_seeds_three_disabled_duties(client):
         "weekly_health": False,
     }
     assert data["runtime_state"]["mode"] == "server"
-    assert data["runtime_state"]["apply_enabled"] is False
+    # 两步人工确认在浏览器/--server 下同样可用（grant 仍一次性且绑定版本/哈希）。
+    assert data["runtime_state"]["apply_enabled"] is True
     assert data["pending_count"] == 0
     assert client.get("/api/duty").status_code == 401
 
@@ -139,7 +140,7 @@ def test_runs_and_proposals_lists_use_envelopes(client):
 
 
 # ---------------------------------------------------------------------- 审批边界
-def test_approve_without_grant_is_forbidden_but_reject_is_allowed(client, vault):
+def test_approve_without_confirm_requires_confirmation_but_reject_is_allowed(client, vault):
     headers = _headers(client)
     deps.get_duty_supervisor().ensure_seeded()
     vault.create_note("inbox/想法.md", content="随手记")
@@ -157,7 +158,17 @@ def test_approve_without_grant_is_forbidden_but_reject_is_allowed(client, vault)
             "decision": "approve",
         },
     )
-    assert denied.status_code == 403
+    # 无显式确认 → 409 + 确认预览；不得写入任何文件。
+    assert denied.status_code == 409, denied.text
+    payload = denied.json()
+    assert payload["code"] == 409
+    assert payload["data"]["confirm_required"] is True
+    assert payload["data"]["version"] == proposal["version"]
+    assert payload["data"]["proposal_hash"] == proposal["proposal_hash"]
+    assert payload["data"]["actions"]
+    assert "待办" not in (
+        vault.read_note("inbox/想法.md")["frontmatter"].get("tags") or []
+    )
 
     rejected = client.post(
         f"/api/duty/proposals/{proposal['proposal_id']}/decision",
@@ -217,6 +228,153 @@ def test_grant_is_single_use_and_version_bound(client, vault):
     )
     assert again.status_code == 200
     assert again.json()["data"]["status"] == "applied"
+
+
+def test_approve_with_confirm_writes_and_records_decision(client, vault):
+    headers = _headers(client)
+    deps.get_duty_supervisor().ensure_seeded()
+    vault.create_note("inbox/确认.md", content="确认后落盘")
+    reader = deps.require_duty_reader()
+    proposal = _make_proposal(
+        ops=[{"type": "tag", "path": "inbox/确认.md", "tag": "已确认"}],
+        manifest=[_entry(reader, "inbox/确认.md", "write_target")],
+    )
+    response = client.post(
+        f"/api/duty/proposals/{proposal['proposal_id']}/decision",
+        headers=headers,
+        json={
+            "version": proposal["version"],
+            "proposal_hash": proposal["proposal_hash"],
+            "decision": "approve",
+            "confirm": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["status"] == "applied"
+    assert data["applied"] == 1
+    assert "已确认" in (
+        vault.read_note("inbox/确认.md")["frontmatter"].get("tags") or []
+    )
+    # 决策与逐项落盘都留痕（journal 记录）。
+    store = deps.require_duty_store()
+    decision = store.get_decision(proposal["proposal_id"])
+    assert decision and decision["decision"] == "approve"
+    items = store.list_apply_items(proposal["proposal_id"])
+    assert [item["status"] for item in items] == ["applied"]
+
+
+def test_approve_with_confirm_and_stale_version_is_409_without_write(client, vault):
+    headers = _headers(client)
+    vault.create_note("inbox/旧版本.md", content="旧版本不能落盘")
+    reader = deps.require_duty_reader()
+    proposal = _make_proposal(
+        ops=[{"type": "tag", "path": "inbox/旧版本.md", "tag": "不该出现"}],
+        manifest=[_entry(reader, "inbox/旧版本.md", "write_target")],
+    )
+    response = client.post(
+        f"/api/duty/proposals/{proposal['proposal_id']}/decision",
+        headers=headers,
+        json={
+            "version": proposal["version"] + 7,
+            "proposal_hash": proposal["proposal_hash"],
+            "decision": "approve",
+            "confirm": True,
+        },
+    )
+    assert response.status_code == 409
+    wrong_hash = client.post(
+        f"/api/duty/proposals/{proposal['proposal_id']}/decision",
+        headers=headers,
+        json={
+            "version": proposal["version"],
+            "proposal_hash": "deadbeef",
+            "decision": "approve",
+            "confirm": True,
+        },
+    )
+    assert wrong_hash.status_code == 409
+    assert "不该出现" not in (
+        vault.read_note("inbox/旧版本.md")["frontmatter"].get("tags") or []
+    )
+    assert deps.require_duty_store().get_proposal(proposal["proposal_id"])["status"] == "pending"
+
+
+def test_confirm_grant_is_single_use(client, vault):
+    headers = _headers(client)
+    vault.create_note("inbox/一次性.md", content="grant 不可复用")
+    reader = deps.require_duty_reader()
+    proposal = _make_proposal(
+        ops=[{"type": "tag", "path": "inbox/一次性.md", "tag": "一次"}],
+        manifest=[_entry(reader, "inbox/一次性.md", "write_target")],
+    )
+    body = {
+        "version": proposal["version"],
+        "proposal_hash": proposal["proposal_hash"],
+        "decision": "approve",
+        "confirm": True,
+    }
+    first = client.post(
+        f"/api/duty/proposals/{proposal['proposal_id']}/decision",
+        headers=headers,
+        json=body,
+    )
+    assert first.status_code == 200, first.text
+
+    # 再次用同一确认请求：提案已是终态，不能再签发新 grant，也不会重复写。
+    again = client.post(
+        f"/api/duty/proposals/{proposal['proposal_id']}/decision",
+        headers=headers,
+        json=body,
+    )
+    assert again.status_code == 409
+    items = deps.require_duty_store().list_apply_items(proposal["proposal_id"])
+    assert len(items) == 1
+
+
+def test_consumed_grant_cannot_be_reused(client, vault):
+    headers = _headers(client)
+    vault.create_note("inbox/甲.md", content="甲")
+    vault.create_note("inbox/乙.md", content="乙")
+    reader = deps.require_duty_reader()
+    first = _make_proposal(
+        ops=[{"type": "tag", "path": "inbox/甲.md", "tag": "甲标签"}],
+        manifest=[_entry(reader, "inbox/甲.md", "write_target")],
+    )
+    second = _make_proposal(
+        ops=[{"type": "tag", "path": "inbox/乙.md", "tag": "乙标签"}],
+        manifest=[_entry(reader, "inbox/乙.md", "write_target")],
+    )
+    grant = deps.require_duty_supervisor().issue_grant(first["proposal_id"])
+    assert grant
+    applied = client.post(
+        f"/api/duty/proposals/{first['proposal_id']}/decision",
+        headers=headers,
+        json={
+            "version": first["version"],
+            "proposal_hash": first["proposal_hash"],
+            "decision": "approve",
+            "approval_grant": grant,
+        },
+    )
+    assert applied.status_code == 200, applied.text
+
+    # 同一 grant 已被消费：换到另一提案上必然被拒，且不会写入。
+    reused = client.post(
+        f"/api/duty/proposals/{second['proposal_id']}/decision",
+        headers=headers,
+        json={
+            "version": second["version"],
+            "proposal_hash": second["proposal_hash"],
+            "decision": "approve",
+            "approval_grant": grant,
+        },
+    )
+    assert reused.status_code == 403, reused.text
+    assert "乙标签" not in (
+        vault.read_note("inbox/乙.md")["frontmatter"].get("tags") or []
+    )
+    assert deps.require_duty_store().get_proposal(second["proposal_id"])["status"] == "pending"
 
 
 def test_apply_marks_stale_when_file_changed_after_preview(client, vault):
