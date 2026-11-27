@@ -19,6 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.agent.mcp_server import KweyMCPServer  # noqa: E402
+from app import __version__  # noqa: E402
 
 EXPECTED_TOOLS = {
     "kwey.search",
@@ -82,7 +83,7 @@ def test_initialize(vault):
     result = resp["result"]
     assert result["protocolVersion"] == "2024-11-05"
     assert result["capabilities"] == {"tools": {}, "resources": {}}
-    assert result["serverInfo"] == {"name": "kwey", "version": "0.2.0"}
+    assert result["serverInfo"] == {"name": "kwey", "version": __version__}
 
 
 def test_ping(vault):
