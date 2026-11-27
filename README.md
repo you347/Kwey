@@ -130,6 +130,31 @@ curl -H "X-Kwey-Token: <token>" "http://127.0.0.1:17630/api/agent/health"
 
 默认端口 `17630`。首启未指定 `--vault` 时，在登录层/设置页选择 vault 文件夹。
 
+### MCP Streamable HTTP（挂在运行中的服务上）
+
+除独立 stdio 进程外，MCP 也直接暴露在 `python main.py --server` 的同一进程里：
+带文件监听与 EventBus，`tools/call` 的写入会像 UI 操作一样实时刷新。鉴权复用
+Kwey token（设置页生成），read token 只能调读工具，写工具需 write，`kwey.trash.purge`
+需 admin。
+
+```bash
+# tools/list（把 <token> 换成设置页生成的 token）
+curl -s http://127.0.0.1:<port>/api/agent/mcp \
+  -H "X-Kwey-Token: <token>" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+
+# tools/call：kwey.search
+curl -s http://127.0.0.1:<port>/api/agent/mcp \
+  -H "X-Kwey-Token: <token>" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kwey.search","arguments":{"query":"计划","limit":5}}}'
+```
+
+MCP 客户端配置：传输选 **Streamable HTTP**，URL 填
+`http://127.0.0.1:<port>/api/agent/mcp`，请求头带 `X-Kwey-Token: <token>`
+（也接受 `Authorization: Bearer <token>`）。支持 `initialize` / `tools/list` /
+`tools/call` / `ping`；JSON-RPC 错误（如未知方法 `-32601`、畸形 JSON `-32700`）
+仍在 HTTP 200 响应体的 `error` 字段返回。
+
 ## 打包分发（Windows）
 
 ```bash
@@ -204,12 +229,14 @@ python -m pytest tests/ -m perf -v    # 仅性能基准
 
 ## 已知限制 / 未实现
 
+- ⚠️ **值班「试跑」会真调模型、真计费**：配置了 Provider 时，值班试跑与会话蒸馏都会发起真实补全请求（按你的 endpoint 计费）。只想验证流程时，请先在设置页把 endpoint 清空——此时走规则版，不产生任何调用。质检与演示前务必确认这一点。
+- **值班 / 会话蒸馏的人工审批**：提案不会自动落盘。批准是两步——先返回改动清单，人确认后才签发一次性凭据并写入；凭据绑定提案 id + 版本 + 哈希，用后即废。桌面端与浏览器走同一套应用内确认框。
 - 编辑器为 **CodeMirror 5**（vendored）；`split` 指同一篇笔记的源码+预览并排；**P1-19 两篇独立笔记对照编辑已实现**：`Ctrl+Shift+S` / 工具栏分屏按钮 / 文件树与标签右键「在右屏打开」，副屏有独立标签栏、独立编辑器实例与独立保存（`splitview.js` + `tabs.paneState('secondary')`）。
 - FTS5 中文为按字切分；`/api/search?mode=hybrid` 已做 FTS+向量+链接图 RRF 融合，但默认无 `chromadb`，此时**自动降级为纯 FTS**（结果等价、返回 `data.vector.backend="null"`）。设置页「向量检索」可开启并重建索引；模型填 `hashing` 用免下载词向量，填 `bge-small-zh-v1.5` 需先装 `sentence-transformers`（首次联网下载）。
 - **PDF 导出已落地**：`format=pdf` 走 reportlab（已在 requirements，纯 Python 开箱可用）或 weasyprint（可选，保真更高）；命令面板「导出当前笔记为 PDF」「打印 / 另存为 PDF」。无引擎时明确 400 并引导 `format=print`。
 - **F2 每日自动推送已接线**：设置页「每日自动推送」区块（仓库地址 + 绑定按钮、开关、远端、分支、时间、提交模板、包含目录）+ 命令面板入口；启动与切换 vault 时自动补推，`pull --rebase` 冲突暂停。远端地址在应用内绑定（写入仓库 `.git/config`），凭据交给系统 git credential helper；分支留空自动跟随当前分支。
 - **未实现**：F4 中的「会话式批量整理」已有 M2 organize 近似能力；真正未做的仅**移动端原生**。F1 编译、F2 推送、F3 记忆、F4 RAG/复习/剪藏/pulse、P2 Canvas/周期/插件/自定义 CSS/**Slides 幻灯片**均已落地（Slides：命令面板「演示当前笔记（幻灯片）」，按 `---` / `##` / `#` 分页，←→/空格翻页、Esc 退出）。
-- MCP 为自研最小 JSON-RPC（未装 `mcp` SDK 也可运行），29 个工具；stdio 本地管道无 token（父进程即信任边界）。**只有 stdio 传输**，无 Streamable HTTP（协议分发层 `KweyMCPServer.handle` 与传输解耦，加 HTTP 只需包一个路由）。
+- MCP 为自研最小 JSON-RPC（未装 `mcp` SDK 也可运行），29 个工具；提供两种传输：**stdio**（`kwey_mcp.py`，本地管道无 token，父进程即信任边界）与 **Streamable HTTP**（`POST /api/agent/mcp`，运行中的服务上复用 Kwey token 鉴权，写入实时进 watcher/EventBus）。HTTP 与 stdio 共用 `KweyMCPServer.handle`，工具结果一致；JSON-RPC 错误仍以 HTTP 200 + `error` 返回。
 - **写入归因**：写类工具都会把 `{role, name, action, path, ts}` 落到 `.kwey/agent-journal.jsonl`，可用 `GET /api/agent/audit?actor=<token名>` 或工具 `kwey.audit` 查询——外部 agent 用自己的 token 写入后可按名字定位它改过什么。
 - `/ws/events` 渐进式鉴权：带 `?token=` 严格校验三级 token（无效 close 4401 / 权限不足 4403）；无 token 仅本地回环放行（浏览器 UI / TestClient）。远端Exposure 前务必启用 token。
 - Provider 需在设置页配置 endpoint 才能用「指令生成 ops」；未配置时整理面板的本地规则（标签 / 建链）仍可用。

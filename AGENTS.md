@@ -23,7 +23,8 @@
 ## 2. [[双链]] 与标签命名规范
 
 - 双链：`[[目标]]` 或 `[[目标|别名]]`；目标为笔记名（可省略 `.md`）或 vault 相对路径。嵌入：`![[目标]]`。
-- 解析顺序：精确路径 → 同目录 → 全库唯一名。**vault 内存在重名笔记时，必须写含目录的完整路径**，否则解析到错误目标。
+- 解析顺序：精确路径 → 同目录 → 全库唯一名。**vault 内存在重名笔记时，必须写含目录的完整路径**，否则解析到错误目标。解析按来源笔记所在目录生效（`/api/note/resolve?source=...`）。
+- 编辑器补全：`[[` 触发笔记补全，重名时插入完整 vault 相对路径（不含 `.md`）；`#` 触发标签补全，插入 `#tag` 并自动补空格。
 - 标签两种来源（合并统计）：frontmatter `tags: [读书/2026]`（YAML 列表）与行内 `#读书/2026`。
 - 层级用 `/` 嵌套（如 `#项目/kwey/里程碑`）；建议小写短词、避免空格（用连字符）。
 
@@ -79,3 +80,33 @@ python kwey_cli.py export --vault "D:/我的知识库" notes/读书/2026计划.m
 - `search --limit` 默认 50、上限 200；大 vault 避免无操作符的全库关键词扫描。
 - 目录建议 ≤3 层（如 `notes/领域/主题/`）：层级过深会让 `path:` 前缀过滤与 wikilink 解析变慢，重名风险也更高。
 - 索引（FTS5 + 链接图）常驻 `.kwey/index.db`，随每次写增量更新；批量导入后无需手工重建。
+
+## 7. MCP 传输与鉴权（stdio / Streamable HTTP）
+
+MCP 的能力语义只有一份（`app/agent/registry.py`），两种传输共用 `KweyMCPServer.handle`：
+
+| 传输 | 入口 | 鉴权 | 适用 |
+|---|---|---|---|
+| stdio | `python kwey_mcp.py --vault <vault>` / `Kwey.exe --mcp` | 无 token（父进程即信任边界），actor=`mcp-stdio` | 外部 Agent 以子进程方式接入 |
+| Streamable HTTP | `POST http://127.0.0.1:<port>/api/agent/mcp` | 必须带 Kwey token，actor=token 记录 | 运行中的服务（含 watcher / EventBus，写入实时刷新 UI） |
+
+HTTP 传输约定：
+
+- 请求头：`X-Kwey-Token: <token>`（优先）或 `Authorization: Bearer <token>`；无 token ⇒ 401。
+- 方法：`initialize` / `tools/list` / `tools/call` / `ping`；未知方法 ⇒ JSON-RPC `-32601`；
+  请求体不是合法 JSON ⇒ `-32700`。**协议错误仍返回 HTTP 200**，错误在 `error` 字段。
+- 角色闸门：read 工具 ≤ `read` token，写工具需 `write`，`kwey.trash.purge` 需 `admin`；
+  越权 ⇒ 403。写操作的 journal 归因为 token 的 `name`（可用 `kwey.audit` 核对）。
+- 工具结果与 stdio 完全一致：`content[0].text` 为 `{"code":0,"data":...,"message":"ok"}`。
+
+```bash
+curl -s http://127.0.0.1:<port>/api/agent/mcp \
+  -H "X-Kwey-Token: <token>" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kwey.search","arguments":{"query":"计划"}}}'
+```
+
+**跨源写入防护**：`/api/*` 的 `POST/PUT/PATCH/DELETE` 会校验 Host 与 Origin/Referer。
+Host 必须是 `127.0.0.1` / `localhost` / `[::1]` / 实际绑定主机；Origin（或仅有 Referer 时）
+的主机也必须在同一白名单，否则 403。两者都不带时放行——curl、CLI、MCP、测试等非浏览器
+客户端不受影响。`GET/HEAD/OPTIONS` 不检查。
+
