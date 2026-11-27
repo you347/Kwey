@@ -6,6 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -31,6 +32,49 @@ def _ok(code: int, data=None, message: str = "ok") -> JSONResponse:
     return JSONResponse({"code": code, "data": data, "message": message})
 
 
+def _forbidden(message: str) -> JSONResponse:
+    """跨源写入拒绝：标准信封 {code:403,data:null,message}，HTTP 403。"""
+    return JSONResponse({"code": 403, "data": None, "message": message}, status_code=403)
+
+
+# ---------------------------------------------------------------- 跨源写入防护
+# 会改变状态的 HTTP 方法；GET/HEAD/OPTIONS 不在此列（只读，不产生写入）。
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# 本机回环主机名：浏览器通过 127.0.0.1 / localhost / [::1] 访问 Kwey 均视为同源。
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _header_host(value: Optional[str]) -> str:
+    """从 Host / Origin / Referer 中提取小写主机名（去端口、去 userinfo、拆 IPv6）。
+
+    - ``127.0.0.1:17630`` → ``127.0.0.1``
+    - ``http://localhost:17630`` → ``localhost``
+    - ``http://[::1]:17630`` → ``::1``
+    - 非法 / 空值 → ``""``（随后被白名单拒绝）
+    """
+    if not value:
+        return ""
+    raw = value.strip()
+    if "://" in raw:
+        raw = urlsplit(raw).netloc or ""
+    raw = raw.rsplit("@", 1)[-1]  # 防御 userinfo@host 形式
+    if raw.startswith("["):  # IPv6：保留方括号内内容
+        end = raw.find("]")
+        return raw[1:end].lower() if end != -1 else raw[1:].lower()
+    if raw.count(":") == 1:  # host:port（裸 IPv6 含多个冒号，不在此拆分）
+        raw = raw.split(":", 1)[0]
+    return raw.lower()
+
+
+def _trusted_hosts(request: Request) -> set:
+    """可信主机集合 = 回环名 + 当前 ASGI 实际绑定主机（TestClient 的 testserver 亦在此）。"""
+    hosts = set(_LOOPBACK_HOSTS)
+    server = request.scope.get("server") or ()
+    if server and server[0]:
+        hosts.add(_header_host(str(server[0])))
+    return hosts
+
+
 def create_app(
     initial_vault: Optional[str] = None,
     start_watcher: bool = False,
@@ -41,8 +85,9 @@ def create_app(
     Args:
         initial_vault: 启动即打开的 vault 绝对路径（--vault 参数）。
         start_watcher: 是否随 vault 打开启动文件监听（桌面/server 正常运行 True）。
-        desktop: 是否桌面原生窗口模式。只有桌面模式存在 pywebview 审批桥；
-            纯 --server 模式只读预览，批准 apply 默认关闭。
+        desktop: 是否桌面原生窗口模式。桌面模式额外提供 pywebview 原生确认桥
+            （快速路径）；浏览器模式走决策端点的两步确认。两条路径共用同一
+            一次性 grant 与 VaultService 写入链路。
     """
 
     deps.set_runtime_mode("desktop" if desktop else "server")
@@ -100,6 +145,34 @@ def create_app(
             status_code=500,
         )
 
+    # ---------------------------------------------------------- 跨源写入防护
+    @app.middleware("http")
+    async def _origin_guard(request: Request, call_next):
+        """阻断浏览器跨源写入：仅校验会改状态的方法，curl / CLI / MCP 无 Origin 时放行。
+
+        规则（Host 与 Origin/Referer 的主机名都必须属于本机可信集合）：
+        - Host 非回环 / 非实际绑定主机 → 403；
+        - 有 Origin 且其 host 不可信 → 403；
+        - 无 Origin 但有 Referer 且其 host 不可信 → 403；
+        - 两者都没有 → 放行（非浏览器客户端；跨源写入风险只存在于浏览器）。
+        """
+        if request.method in _MUTATING_METHODS and request.url.path.startswith("/api/"):
+            allowed = _trusted_hosts(request)
+            host = _header_host(request.headers.get("host"))
+            if host not in allowed:
+                return _forbidden(f"拒绝写入：Host 不受信任（{host or '空'}）")
+            origin = request.headers.get("origin")
+            referer = request.headers.get("referer")
+            if origin:
+                origin_host = _header_host(origin)
+                if origin_host not in allowed:
+                    return _forbidden(f"拒绝跨源写入：Origin 不受信任（{origin_host or '空'}）")
+            elif referer:
+                referer_host = _header_host(referer)
+                if referer_host not in allowed:
+                    return _forbidden(f"拒绝跨源写入：Referer 不受信任（{referer_host or '空'}）")
+        return await call_next(request)
+
     # ---------------------------------------------------------- 路由注册
     from app.api.routes_system import router as system_router
     from app.api.routes_system import static_router
@@ -115,6 +188,7 @@ def create_app(
     from app.api.ws import router as ws_router
     # ---- M2 Agent Link（四卡并行产出，统一在此注册） ----
     from app.api.routes_agent import router as agent_router
+    from app.api.routes_mcp import router as mcp_router
     from app.api.routes_organize import router as organize_router
     from app.api.routes_history import router as history_router
     from app.api.routes_provider import router as provider_router
@@ -158,6 +232,7 @@ def create_app(
     app.include_router(plain_router)   # txt/csv 纯文本写回
     app.include_router(ws_router)
     app.include_router(agent_router)
+    app.include_router(mcp_router)   # MCP Streamable HTTP（POST /api/agent/mcp）
     app.include_router(organize_router)
     app.include_router(history_router)
     app.include_router(provider_router)

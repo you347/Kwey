@@ -5,9 +5,10 @@
 - 传输层与能力层分离：工具清单与语义一律来自 ``app.agent.registry``（契约 v1），
   本模块只负责「收到一条 JSON-RPC 消息 → 返回一条 JSON-RPC 响应」的 framing
   （``KweyMCPServer.handle``），stdio 读写由根目录 ``kwey_mcp.py`` 承担，
-  便于在进程内直接实例化测试（不起子进程、不监听端口）。
+  HTTP 传输由 ``app/api/routes_mcp.py`` 承担，便于在进程内直接实例化测试。
 - stdio 是本机父子进程间的私有管道，调用方即启动者，**无需 token 鉴权**；
-  未来若改为 WS/SSE 或对外开放网络端口，才需要引入鉴权（见 ARCHITECTURE T11）。
+  Streamable HTTP（``POST /api/agent/mcp``）对外暴露网络端口，由路由层用 Kwey
+  token 鉴权，并把 token 记录作为 ``actor`` 注入本类（见 ``__init__``）。
 - 所有笔记写操作一律经 ``VaultService``（registry.invoke 注入），禁止直接写盘；
   读操作可直接读盘（ARCHITECTURE §8.3），此处 resources/read 为返回字节级原文。
 - 路径一律 vault 相对正斜杠；文件 I/O 显式 UTF-8（读取容忍 BOM）。
@@ -40,6 +41,7 @@ from app.vault.service import VaultService
 logger = logging.getLogger("kwey.mcp")
 
 # JSON-RPC 2.0 标准错误码
+RPC_PARSE_ERROR = -32700       # JSON 解析失败（HTTP 传输层在解析请求体时使用）
 RPC_INVALID_REQUEST = -32600   # 请求结构非法（非 dict / 缺 method）
 RPC_METHOD_NOT_FOUND = -32601  # 未知 method
 RPC_INVALID_PARAMS = -32602    # 参数不合法
@@ -81,10 +83,16 @@ class KweyMCPServer:
         for t in registry.contract()["tools"]
     ]
 
-    def __init__(self, vault: Optional[VaultService] = None) -> None:
-        # stdio 本地进程无需鉴权：调用方即启动本进程的父进程。
+    def __init__(
+        self,
+        vault: Optional[VaultService] = None,
+        actor: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        # stdio 本地进程无需鉴权：调用方即启动本进程的父进程，actor 缺省为 mcp-stdio。
+        # HTTP 传输由路由注入 token 记录（role/name），使 kwey.audit 归因到真实调用方。
         # 允许注入 vault 便于进程内测试；未注入时取 deps 单例（未打开会抛 400）。
         self.vault: VaultService = vault if vault is not None else deps.require_vault()
+        self.actor: Dict[str, Any] = dict(actor) if actor else dict(MCP_ACTOR)
         self._tool_names = {t["name"] for t in self.TOOLS}
 
     # ------------------------------------------------------------------ JSON-RPC 顶层
@@ -163,7 +171,7 @@ class KweyMCPServer:
                 )
 
         try:
-            data = registry.invoke(name, arguments, vault=self.vault, actor=MCP_ACTOR)
+            data = registry.invoke(name, arguments, vault=self.vault, actor=self.actor)
         except ContractError as exc:
             raise _RpcError(RPC_INVALID_PARAMS, exc.message) from exc
         except HTTPException as exc:
