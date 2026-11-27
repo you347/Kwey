@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from app.api.routes_search import build_match_terms, parse_query
 from app.freshness import downweight_enabled, rerank
 from app.index.database import IndexDatabase
+from app.index.sqlite_vec import NoteHit, query_note_hits
 
 _CJK_WORD_RE = re.compile(r"[\u4e00-\u9fff]+|[A-Za-z0-9_]+")
 _INDEX_RATIO = 0.30          # master index 最多占预算的 30%
@@ -69,16 +70,12 @@ def _fts_hits(
     return [str(h["path"]) for h in hits]
 
 
-def _vector_hits(vault: Any, query: str, limit: int) -> List[str]:
-    """向量召回；后端不可用或异常时降级为空。"""
+def _vector_hits(vault: Any, query: str, limit: int) -> List[NoteHit]:
+    """向量召回（笔记级聚合）；后端不可用或异常时降级为空。"""
     vector = _vector_of(vault)
     if vector is None or not getattr(vector, "available", False):
         return []
-    try:
-        pairs = vector.query(query, limit)
-    except Exception:  # noqa: BLE001 —— 运行期向量失败本轮降级
-        return []
-    return [str(path) for path, _score in pairs]
+    return query_note_hits(vector, query, limit)
 
 
 def _graph_expand(
@@ -124,7 +121,9 @@ def _rank(
     parsed, terms = _extract_terms(query)
     cand_n = min(max(limit * 3, 60), 200) if (downweight or as_of is not None) else limit
     fts = _fts_hits(db, parsed, terms, cand_n)
-    vec = _vector_hits(vault, query, cand_n) if terms else []
+    vec_hits = _vector_hits(vault, query, cand_n) if terms else []
+    vec = [hit.path for hit in vec_hits]
+    vec_chunks = {hit.path: hit.chunk for hit in vec_hits if hit.chunk is not None}
 
     seeds: List[str] = []
     if focus_path and db.get_note(focus_path) is not None:
@@ -152,14 +151,20 @@ def _rank(
         reasons[focus_path].add("focus")
 
     ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
-    out: List[Dict[str, Any]] = [
-        {
+    out: List[Dict[str, Any]] = []
+    for path, score in ranked:
+        entry: Dict[str, Any] = {
             "path": path,
             "score": round(score, 6),
             "reason": "|".join(sorted(reasons.get(path, set()))) or "graph",
         }
-        for path, score in ranked
-    ]
+        chunk = vec_chunks.get(path)
+        if chunk is not None:
+            # 命中章节 + 原文片段：build_context 用它做引用片段，指到正确小节
+            entry["heading"] = chunk.heading
+            entry["chunk_offset"] = chunk.offset
+            entry["chunk_excerpt"] = chunk.text
+        out.append(entry)
     freshness: Dict[str, Any] = {}
     if out and (downweight or as_of is not None):
         # 与 kwey.search / REST 搜索同一口径：融合后、截断前重排。
@@ -181,6 +186,9 @@ def select_files(vault: Any, query: str, limit: int = 30) -> List[Dict[str, Any]
     ranked, _freshness = _rank(
         db, vault, query, None, depth=2, limit=max(1, int(limit))
     )
+    # 候选列表只回元数据；整段 chunk 正文留给 build_context 内部使用
+    for entry in ranked:
+        entry.pop("chunk_excerpt", None)
     return ranked
 
 
@@ -232,6 +240,18 @@ def _best_snippet(content: str, terms: Sequence[str], max_chars: int) -> str:
         picked.append(piece)
         used += len(piece)
     return "\n\n".join(picked)[:max_chars]
+
+
+def _chunk_snippet(cand: Dict[str, Any], max_chars: int) -> str:
+    """向量最佳 chunk → 引用片段：章节面包屑 + 原文，指到正确小节。"""
+    if max_chars <= 0:
+        return ""
+    body = str(cand.get("chunk_excerpt") or "").strip()
+    if not body:
+        return ""
+    heading = str(cand.get("heading") or "").strip()
+    text = f"## {heading}\n{body}" if heading else body
+    return text[:max_chars]
 
 
 def build_context(
@@ -287,7 +307,10 @@ def build_context(
         title = str(doc.get("title") or path)
         freshness_info = cand.get("freshness")
         snippet_limit = min(_SNIPPET_LINE_LIMIT, budget - used)
-        snippet = _best_snippet(body, terms, snippet_limit)
+        # 向量命中优先用「最佳 chunk」：引用落到真正匹配的章节，而不是全文最相似的段落
+        snippet = _chunk_snippet(cand, snippet_limit) or _best_snippet(
+            body, terms, snippet_limit
+        )
         if not snippet:
             continue
         state_note = ""
@@ -310,6 +333,8 @@ def build_context(
             "score": cand["score"],
             "reason": cand["reason"],
         }
+        if cand.get("heading"):
+            source["heading"] = cand["heading"]
         if freshness_info:
             source["freshness"] = freshness_info
         if cand.get("replacement_for"):

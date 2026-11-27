@@ -193,7 +193,10 @@ class Indexer:
             self.linkgraph.upsert_note(rel)
             self.linkgraph.apply(rel, self.db.links_for(rel))
             try:
-                self.vector.upsert(rel, f"{title}\n{body}")
+                # 只送 frontmatter 之后的正文：分块偏移与 vault.read_note()["content"]
+                # 对齐，检索命中后才能按 offset 回取片段；标题仍由 FTS/title 字段承载，
+                # 只有 frontmatter 的笔记因此零 chunk（不产生噪声向量）。
+                self.vector.upsert(rel, body)
             except Exception:  # noqa: BLE001
                 logger.exception("向量索引写入失败（跳过）: %s", rel)
             return old_links != new_links

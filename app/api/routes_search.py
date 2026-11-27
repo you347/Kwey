@@ -20,6 +20,7 @@ from app.freshness import (
     rerank,
 )
 from app.index.database import IndexDatabase, cjk_space
+from app.index.sqlite_vec import ChunkHit, query_note_hits, snippet_of
 from app.index.vector import build_vector_index
 from app.paths import normalize_rel
 
@@ -192,15 +193,20 @@ def _hybrid_search(
     fts_rank = {h["path"]: i + 1 for i, h in enumerate(fts_hits)}
 
     try:
-        vec_pairs = vector.query(" ".join(parsed["terms"]), cand)
+        # 分块后端：chunk 命中 → 按笔记聚合（max + 次优加权），并带回最佳片段
+        vec_hits = query_note_hits(vector, " ".join(parsed["terms"]), cand)
     except Exception:  # noqa: BLE001 —— 运行期向量失败本轮降级，不 500
         logger.exception("向量检索失败，本轮降级为 FTS+链接图")
-        vec_pairs = []
+        vec_hits = []
     vec_rank: Dict[str, int] = {}
-    for path, _score in vec_pairs:
+    chunk_by_path: Dict[str, ChunkHit] = {}
+    for note_hit in vec_hits:
+        path = note_hit.path
         if path in vec_rank or not _passes_filters(db, path, parsed):
             continue
         vec_rank[path] = len(vec_rank) + 1
+        if note_hit.chunk is not None:
+            chunk_by_path[path] = note_hit.chunk
 
     graph_rank: Dict[str, int] = {}
     graph = deps.get_linkgraph()
@@ -231,6 +237,7 @@ def _hybrid_search(
     hits: List[Dict] = []
     for path in order:
         base_hit = fts_by_path.get(path)
+        chunk = chunk_by_path.get(path)
         if base_hit is not None:
             hit = dict(base_hit)
         else:
@@ -238,9 +245,13 @@ def _hybrid_search(
             hit = {
                 "path": path,
                 "title": note["title"],
-                "snippet": "",
+                # 无 FTS 高亮时用最佳 chunk 作片段，引用才能落到具体章节
+                "snippet": snippet_of(chunk),
                 "tags": db.tags_of_note(path),
             }
+        if chunk is not None:
+            hit["heading"] = chunk.heading
+            hit["chunk_offset"] = chunk.offset
         hit["score"] = round(scores[path], 6)
         hit["sources"] = [s for s, (ranks, w) in lists.items() if w > 0 and path in ranks]
         hits.append(hit)
@@ -353,16 +364,22 @@ async def vector_rebuild():
     count = 0
     if new_backend.available:
         try:
+            from app.parser import frontmatter as fm_mod
+
             new_backend.reset()
             for note in indexer.db.all_notes():
                 path = note["path"]
                 abs_path = root / path.replace("/", "\\")
                 try:
-                    body = abs_path.read_text(encoding="utf-8")
+                    raw = abs_path.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
                     continue  # 读取失败跳过，不阻断整体重建
-                title = str(note.get("title") or path)
-                new_backend.upsert(path, f"{title}\n{body}")
+                # 与 Indexer 同口径：只灌正文，chunk 偏移才能对齐 vault.read_note()
+                try:
+                    _fm, body = fm_mod.parse_frontmatter(raw)
+                except Exception:  # noqa: BLE001 —— 解析失败退回原文
+                    body = raw
+                new_backend.upsert(path, body)
                 count += 1
         except Exception:  # noqa: BLE001 —— 向量是增强能力，重建失败不 500
             logger.exception("向量索引重建失败，hybrid 将降级为 FTS")
