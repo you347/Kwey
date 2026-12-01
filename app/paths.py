@@ -97,6 +97,7 @@ class AppPaths:
 
     def __init__(self, root: Optional[Path] = None) -> None:
         self._root: Optional[Path] = Path(root) if root else None
+        self._root_resolved: Optional[Path] = Path(root).resolve() if root else None
 
     # ------------------------------------------------------------------ root
     @property
@@ -109,6 +110,7 @@ class AppPaths:
 
     def set_root(self, root: Path) -> None:
         self._root = Path(root)
+        self._root_resolved = Path(root).resolve()
 
     def ensure_root(self) -> Path:
         if self._root is None:
@@ -117,10 +119,20 @@ class AppPaths:
 
     # ------------------------------------------------------------------ convert
     def to_abs(self, rel: str) -> Path:
-        """vault 相对路径 → 绝对 Path（先做安全校验，防目录穿越）。"""
+        """vault 相对路径 → 绝对 Path（先做安全校验，防目录穿越）。
+
+        字符串校验之外再做一次 resolve 包含校验：vault 内若存在指向外部的
+        符号链接/junction，解析后的真实路径会越出 vault 根，一律拒绝。
+        """
         root = self.ensure_root()
         clean = validate_relative(rel)
-        return root.joinpath(*clean.split("/"))
+        abs_path = root.joinpath(*clean.split("/"))
+        root_resolved = self._root_resolved or root.resolve()
+        try:
+            abs_path.resolve().relative_to(root_resolved)
+        except (ValueError, OSError) as exc:
+            raise PathError(f"路径经符号链接越出 vault: {rel}") from exc
+        return abs_path
 
     def to_rel(self, abs_path: Path) -> str:
         """绝对 Path → vault 相对正斜杠路径；越界抛 PathError。"""

@@ -7,6 +7,7 @@ import { toast, confirmDialog, copyPath, $ } from './utils.js';
 import { askText } from './dialog.js';
 import { showContextMenu } from './contextmenu.js';
 import { scanUnreviewed, invalidate } from './provenance.js';
+import { openVaultPicker } from './vaultswitch.js';
 
 const expandedDirs = new Set();
 let treeEl = null;
@@ -140,7 +141,14 @@ function renderCurrentTree() {
   if (!treeEl) return;
   treeEl.innerHTML = '';
   if (!lastTree.length) {
-    treeEl.innerHTML = '<div class="panel-empty">（空目录）</div>';
+    treeEl.innerHTML = `
+      <div class="panel-empty panel-empty--action">
+        <span>该文件夹为空。它已是知识库根目录，Kwey 只在其内部读写。</span>
+        <button id="btn-switch-vault" class="btn btn--mini" type="button">选择其他文件夹…</button>
+      </div>`;
+    treeEl.querySelector('#btn-switch-vault')?.addEventListener('click', () => {
+      openVaultPicker().catch(reportError);
+    });
     return;
   }
   const rendered = renderNodes(lastTree, treeEl, onlyUnreviewed);
@@ -306,8 +314,15 @@ async function createDirIn(dir) {
   } catch (err) { reportError(err); }
 }
 
-async function renameNode(node) {
-  const newName = await askText({
+/** 在系统资源管理器中打开文件夹，或选中文件（reveal=true）。 */
+async function revealInExplorer(node, reveal) {
+  try {
+    await api.post('/api/system/open-external', { path: node.path, reveal: Boolean(reveal) });
+    toast(reveal ? '已在资源管理器中定位该文件' : '已在资源管理器中打开文件夹', 'success');
+  } catch (err) { reportError(err); }
+}
+
+async function renameNode(node) {  const newName = await askText({
     title: '改名',
     label: `将「${node.name}」改名为`,
     value: node.name,
@@ -360,6 +375,8 @@ function nodeMenuItems(node) {
       { label: '新建笔记', icon: 'i-plus', run: () => createNoteIn(node.path) },
       { label: '新建子目录', icon: 'i-folder-plus', run: () => createDirIn(node.path) },
       { sep: true },
+      { label: '在资源管理器中打开', icon: 'i-external', run: () => revealInExplorer(node, false) },
+      { sep: true },
       { label: '作为对话上下文', icon: 'i-spark', run: () => emit('chat-context', { path: node.path, kind: 'dir' }) },
       { sep: true },
       { label: '改名', icon: 'i-edit', run: () => renameNode(node) },
@@ -370,6 +387,7 @@ function nodeMenuItems(node) {
     node.type === 'note'
       ? { label: '打开', icon: 'i-file', run: () => emit('open-note', node.path) }
       : { label: '预览', icon: 'i-file', run: () => emit('open-file', node.path) },
+    { label: '在资源管理器中打开', icon: 'i-external', run: () => revealInExplorer(node, true) },
     { label: '作为对话上下文', icon: 'i-spark', run: () => emit('chat-context', { path: node.path, kind: 'note' }) },
   ];
   if (node.type === 'note') {

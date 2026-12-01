@@ -51,6 +51,8 @@ import { initCapture, openCapture } from './capture.js';
 import { initInbox } from './inbox.js';
 import { initDuty } from './duty.js';
 import { initDistill } from './distill.js';
+import { initVaultSwitch } from './vaultswitch.js';
+import { initVaultPanel } from './vaultpanel.js';
 import * as provenance from './provenance.js';
 import * as freshness from './freshness.js';
 import * as viewer from './viewer.js';
@@ -70,6 +72,8 @@ async function bootstrap() {
   provenance.initProvenance();
   freshness.initFreshness();
   viewer.initViewer();
+  initVaultSwitch();
+  initVaultPanel();
   bindStaticButtons();
   registerCommands();
   bindGlobalKeys();
@@ -137,7 +141,7 @@ async function startVaultUI() {
     }
   } catch { /* localStorage 不可用时忽略 */ }
   const info = await api.get('/api/vault/info');
-  $('#vault-name').textContent = `· ${info.name}`;
+  $('#vault-name').textContent = info.name;
   $('#welcome-screen').classList.add('hidden');
 
   if (!editor.isReady()) {

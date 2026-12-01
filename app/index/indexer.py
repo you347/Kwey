@@ -85,6 +85,30 @@ class Indexer:
         self.db.stamp_index_ready()
         return count
 
+    # ------------------------------------------------------------------ restore
+    def restore_graph(self) -> None:
+        """从现有索引恢复内存 LinkGraph（不重扫、不 OCR）。
+
+        快速打开已有索引时调用。若跳过 full_scan 却不恢复图，所有 wikilink
+        解析、反链与图谱都会失效（表现为“目标不存在”，即便文件就在库里）。
+        笔记取索引记录，附件按磁盘登记（只遍历文件名，不抽取文本）。
+        """
+        root = self.paths.ensure_root()
+        for note in self.db.all_notes():
+            self.linkgraph.upsert_note(note["path"])
+        for abs_path in sorted(root.rglob("*")):
+            if not abs_path.is_file():
+                continue
+            try:
+                rel = self.paths.to_rel(abs_path)
+            except Exception:  # noqa: BLE001
+                continue
+            if is_ignored(rel):
+                continue
+            if abs_path.suffix.lower() not in NOTE_EXTS:
+                self.linkgraph.upsert_file(rel)
+        self.linkgraph.rebuild(self.db.all_links())
+
     # ------------------------------------------------------------------ single
     def reindex_attachment(self, rel: str) -> None:
         """非笔记附件的增量索引：登记文件名 + 抽取纯文本进 attachments_fts。

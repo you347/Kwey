@@ -57,10 +57,12 @@ Kwey/
 │   │   ├── __init__.py
 │   │   ├── service.py          # VaultService：统一写路径（锁→原子写盘→增量索引→广播）、读接口
 │   │   ├── watcher.py          # watchfiles 防抖监听 → 自写去重 → 增量索引 → 广播外部变更事件
-│   │   └── links.py            # 改名/移动时全库链接重写、删除进 .trash/、嵌入与附件路径同步
+│   │   ├── links.py            # 改名/移动时全库链接重写、删除进 .trash/、嵌入与附件路径同步
+│   │   └── registry.py         # 最近知识库历史：最多 20 条，原子写 vaults.json，损坏容错
 │   └── api/
 │       ├── __init__.py
 │       ├── deps.py             # 依赖注入：vault 单例、config、eventbus 获取
+│       ├── routes_vaults.py    # 最近知识库：GET /api/vaults/recent、POST /api/vaults/forget
 │       ├── routes_system.py    # vault 打开/信息、设置读写、附件上传、health
 │       ├── routes_notes.py     # 笔记读取/创建/保存/删除、wikilink 解析、frontmatter 属性
 │       ├── routes_files.py     # 文件树、新建/改名/移动/删除（走 VaultService + links 重写）
@@ -230,7 +232,11 @@ class EventType(str, Enum):
 | GET | `/api/settings` | — | `{theme, attachment_dir, editor_mode, ...}` |
 | PUT | `/api/settings` | 部分字段 | 更新后的 settings（持久化 `.kwey/settings.json`） |
 | POST | `/api/attachments` | multipart 文件 | `{path: "attachments/xxx.png"}`（重名自动追加序号） |
+| GET | `/api/vaults/recent` | `?limit=20` | `{items:[{path, last_opened, open_count, exists}], current}`（最近知识库，最多 20 条；`current` 为当前库绝对路径，未打开时为 null） |
+| POST | `/api/vaults/forget` | `{path: 绝对路径}` | `{removed: bool}`（仅从最近列表移除，不删目录；未命中返回 `removed=false`） |
 | GET | `/attachments/...` 等静态 | — | FastAPI StaticFiles 直出附件与图片预览 |
+
+**启动自动恢复与最近知识库（v0.5.0 起）**：启动时命令行显式 `--vault` 优先且不恢复；否则按「`initial_vault` 存在 → 最近一条历史（`%LOCALAPPDATA%\Kwey\vaults.json`，最多 20 条，可用 `KWEY_VAULTS_FILE` 覆盖）→ 保持未打开」的顺序决策。自动恢复只尝试最近一条，失败（目录缺失/初始化异常）等价于首次使用，记日志后继续启动，不阻断服务。打开成功（含 `POST /api/vault/open`）后记录历史。未打开 vault 时 `/api/health` 的 `vault` 为 null，前端据此显示「选择你的知识库」层（最近列表 + 打开/注册文件夹）；左侧「知识库」面板读取同一列表，支持切换/右键移除，缺失目录只标记不自动删除。
 
 ### 4.2 笔记（routes_notes.py）
 
@@ -477,7 +483,7 @@ httpx>=0.27.0             # FastAPI TestClient 依赖
 
 ## 9. 待明确事项（默认假设，不阻塞实现）
 
-1. **单 vault**：首启引导选择 vault 目录，不做多 vault 并存管理（PRD §8.1）。
+1. **单 vault + 最近历史**：同一时刻只打开一个 vault，不做多 vault 并存读写；但会持久化最近打开的 20 个知识库根目录，启动时自动恢复最近一条，并通过开屏「选择你的知识库」层与左栏「知识库」面板切换（v0.5.0 起；原「首启引导选择」已被自动恢复 + 选择层取代，PRD §8.1）。
 2. **嵌入图片全局解析**：`![[图.png]]` 按文件名全库匹配附件（含 attachments/），与 `[[..]]` 同一解析器优先级（PRD §8.4 待定项，按此实现，M1 内可调）。
 3. **标签页恢复**：恢复全部打开标签 + 激活页（存 localStorage）；成本超预期则降级为仅激活页（PRD §8.3 允许）。
 4. **断链视觉**：红色虚线渲染，点击弹出「创建笔记」确认浮层；视觉细节由实现时对齐三栏风格。

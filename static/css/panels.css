@@ -99,6 +99,40 @@
 .panel-empty { font-size: var(--fs-xs); color: var(--text-dim); padding: 6px 0; }
 .linkify-btn { margin-top: 4px; }
 
+/* ---------------- 知识库面板 ---------------- */
+.vault-item { align-items: flex-start; }
+.vault-item__body { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.vault-item__name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-item__path {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-item__side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.vault-item__badge {
+  padding: 0 5px;
+  line-height: 1.5;
+  font-size: 10px;
+  color: var(--text-dim);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.vault-item__badge--current { color: var(--accent); border-color: var(--accent); background: var(--accent-faint); }
+.vault-item__badge--missing { color: var(--broken); border-color: var(--broken); }
+.vault-item__time { font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vault-item--current { background: var(--accent-faint); }
+.vault-item--current:hover { background: var(--accent-faint); }
+.vault-item--missing { opacity: 0.6; }
+.vault-item--missing .vault-item__name { text-decoration: line-through; }
+
 /* ---------------- 属性区 ---------------- */
 .properties { padding: 0 18px; font-size: var(--fs-xs); }
 .properties-table { width: 100%; border-collapse: collapse; }

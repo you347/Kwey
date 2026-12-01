@@ -45,6 +45,7 @@ class MentionItem(BaseModel):
 # ---------------------------------------------------------------- requests
 class VaultOpenRequest(BaseModel):
     path: str  # vault 绝对路径
+    force: bool = False  # 非知识库目录文件数超限时，前端二次确认后强制打开
 
 
 class NoteCreateRequest(BaseModel):
@@ -66,6 +67,38 @@ class PlainFileUpdateRequest(BaseModel):
     path: str
     content: str = ""
     base_mtime: Optional[float] = None  # 乐观锁：不符返回 409
+
+
+class DocxUpdateRequest(BaseModel):
+    """docx 富文本写回：html 为消毒前的编辑片段（服务端再消毒一次）。"""
+
+    path: str
+    html: str = ""
+    base_mtime: Optional[float] = None  # 乐观锁：不符返回 409
+
+
+class ExternalOpenRequest(BaseModel):
+    """用系统默认应用打开 vault 内文件/文件夹；reveal=True 时在资源管理器中选中文件。"""
+
+    path: str
+    reveal: bool = False
+
+
+class ImageTransformRequest(BaseModel):
+    """图片变换：op=rotate/flip/crop/resize；缺省覆盖原图，save_as 另存副本。"""
+
+    path: str
+    op: str
+    params: Dict[str, Any] = Field(default_factory=dict)
+    base_mtime: Optional[float] = None  # 覆盖写时的乐观锁
+    save_as: Optional[str] = None       # 另存副本的 vault 相对路径（重名自动加序号）
+
+
+class ImageOcrRequest(BaseModel):
+    """图片 OCR：refresh=True 时忽略缓存重新识别。"""
+
+    path: str
+    refresh: bool = False
 
 
 class CreateNoteRequest(BaseModel):

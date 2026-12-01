@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,27 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from app.api import deps  # noqa: E402
 from app.server import create_app  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_vault_history():
+    """把最近知识库历史指向临时文件，避免测试写入用户 %LOCALAPPDATA%\\Kwey\\vaults.json。"""
+    fd, path = tempfile.mkstemp(prefix="kwey-vaults-", suffix=".json")
+    os.close(fd)
+    os.unlink(path)  # 交给 registry 自行创建
+    prev = os.environ.get("KWEY_VAULTS_FILE")
+    os.environ["KWEY_VAULTS_FILE"] = path
+    try:
+        yield path
+    finally:
+        if prev is None:
+            os.environ.pop("KWEY_VAULTS_FILE", None)
+        else:
+            os.environ["KWEY_VAULTS_FILE"] = prev
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 WELCOME = """---
 title: 欢迎

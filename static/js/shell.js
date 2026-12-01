@@ -6,7 +6,7 @@ import { state, on, emit } from './state.js';
 import { saveSettings } from './settings/index.js';
 import { $, $all, escapeHtml, toast } from './utils.js';
 
-const LEFT_PANELS = ['files', 'search', 'tags', 'bookmarks', 'recent', 'outline', 'trash'];
+const LEFT_PANELS = ['files', 'vaults', 'search', 'tags', 'bookmarks', 'recent', 'outline', 'trash'];
 const RIGHT_PANELS = ['backlinks', 'graph', 'chat'];
 const LS_WIDTH = 'kwey.panel-widths.v1';
 

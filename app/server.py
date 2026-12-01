@@ -79,6 +79,7 @@ def create_app(
     initial_vault: Optional[str] = None,
     start_watcher: bool = False,
     desktop: bool = False,
+    resume_last: bool = False,
 ) -> FastAPI:
     """创建 FastAPI 应用。
 
@@ -88,19 +89,43 @@ def create_app(
         desktop: 是否桌面原生窗口模式。桌面模式额外提供 pywebview 原生确认桥
             （快速路径）；浏览器模式走决策端点的两步确认。两条路径共用同一
             一次性 grant 与 VaultService 写入链路。
+        resume_last: 未显式指定 initial_vault 时，是否自动恢复最近一条可用 vault。
+            仅真实启动（main.py）开启；测试/嵌入调用默认 False，避免触碰开发者
+            本机真实历史。
     """
 
     deps.set_runtime_mode("desktop" if desktop else "server")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # 供 /api/health 暴露服务生命周期：复用判定必须拒绝“已关闭但端口仍被占用”的实例
+        _app.state.lifecycle = "running"
         # WS 出口订阅 EventBus（EventBus 实例随 vault 创建/重建，故在 init 后订阅）
         hub.setup()
+        # 决策顺序：显式 initial_vault → resume_last 恢复最近一条 → 保持未打开
+        root: Optional[Path] = None
         if initial_vault:
-            root = Path(initial_vault).resolve()
-            if not root.is_dir():
-                logger.warning("指定的 vault 不存在: %s", root)
+            candidate = Path(initial_vault).resolve()
+            if candidate.is_dir():
+                root = candidate
             else:
+                logger.warning("指定的 vault 不存在: %s", candidate)
+        if root is None and resume_last:
+            from app.vault.registry import VaultRegistry
+
+            try:
+                last = VaultRegistry().last_path()
+            except Exception:  # noqa: BLE001 —— 历史读取失败视为无历史
+                last = None
+            if last:
+                candidate = Path(last).resolve()
+                if candidate.is_dir():
+                    root = candidate
+                else:
+                    logger.warning("上次的 vault 不存在，跳过自动恢复: %s", candidate)
+
+        if root is not None:
+            try:
                 deps.init_services(root, open_now=True)
                 hub.bind_eventbus()
                 if start_watcher:
@@ -109,14 +134,25 @@ def create_app(
                 deps.start_duty()
                 # F2：启动补推 + 排定定时器（内部 daemon 线程，非阻塞）
                 start_autopush()
+                # 打开成功即记入最近历史
+                from app.vault.registry import VaultRegistry
+                VaultRegistry().record(str(root))
+            except Exception:  # noqa: BLE001 —— 打开失败降级为“首次使用”，不阻断启动
+                logger.exception("自动打开 vault 失败，继续以未打开状态启动: %s", root)
+                try:
+                    hub.bind_eventbus()
+                except Exception:  # noqa: BLE001
+                    pass
         else:
             hub.bind_eventbus()
         yield
+        _app.state.lifecycle = "closing"
         stop_autopush()   # F2：停掉自动推送定时器，避免退出后残留线程
         deps.stop_duty()  # 停 worker、解绑旧 bus、bump generation
         deps.reset_services()
 
     app = FastAPI(title="Kwey", version=__version__, lifespan=lifespan)
+    app.state.lifecycle = "starting"
 
     # ---------------------------------------------------------- 统一响应包装
     @app.exception_handler(StarletteHTTPException)
@@ -140,8 +176,9 @@ def create_app(
     @app.exception_handler(Exception)
     async def generic_handler(_request: Request, exc: Exception):
         logger.exception("未处理异常")
+        # 不把内部异常细节（路径/堆栈/SQL）回给客户端，详情只落服务端日志
         return JSONResponse(
-            {"code": 500, "data": None, "message": f"内部错误: {exc}"},
+            {"code": 500, "data": None, "message": "内部错误，详情见服务端日志"},
             status_code=500,
         )
 
@@ -176,6 +213,7 @@ def create_app(
     # ---------------------------------------------------------- 路由注册
     from app.api.routes_system import router as system_router
     from app.api.routes_system import static_router
+    from app.api.routes_vaults import router as vaults_router
     from app.api.routes_notes import router as notes_router
     from app.api.routes_files import router as files_router
     from app.api.routes_search import router as search_router
@@ -185,6 +223,8 @@ def create_app(
     from app.api.routes_export import router as export_router
     from app.api.routes_preview import router as preview_router
     from app.api.routes_plain import router as plain_router
+    from app.api.routes_docx import router as docx_router
+    from app.api.routes_image import router as image_router
     from app.api.ws import router as ws_router
     # ---- M2 Agent Link（四卡并行产出，统一在此注册） ----
     from app.api.routes_agent import router as agent_router
@@ -220,6 +260,7 @@ def create_app(
     from app.api.routes_session import router as session_router
 
     app.include_router(system_router)
+    app.include_router(vaults_router)   # 最近知识库（/api/vaults/recent、/forget）
     app.include_router(static_router)
     app.include_router(notes_router)
     app.include_router(files_router)
@@ -230,6 +271,8 @@ def create_app(
     app.include_router(export_router)
     app.include_router(preview_router)
     app.include_router(plain_router)   # txt/csv 纯文本写回
+    app.include_router(docx_router)    # docx 富文本编辑写回（自动备份）
+    app.include_router(image_router)   # 图片基础编辑 + 本地 OCR
     app.include_router(ws_router)
     app.include_router(agent_router)
     app.include_router(mcp_router)   # MCP Streamable HTTP（POST /api/agent/mcp）

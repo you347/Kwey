@@ -24,6 +24,10 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 # uvicorn 的协议实现（h11/httptools、websockets/wsproto、lifespan）全是运行时
 # 按名字加载的，静态分析看不到，必须显式收集。
 hiddenimports = collect_submodules("uvicorn")
+# RapidOCR 的检测/识别/方向分类子模块（ch_ppocr_v3_det 等）由引擎按 config.yaml
+# 里的名字动态 import，静态分析看不到，必须全量收集，否则冻结包报
+# "module 'ch_ppocr_v3_det' has no attribute 'TextDetector'"
+hiddenimports += collect_submodules("rapidocr_onnxruntime")
 hiddenimports += [
     # pywebview：guilib 在函数内按平台选择实现，Windows 走 winforms + EdgeChromium
     "webview.platforms.winforms",
@@ -39,13 +43,25 @@ hiddenimports += [
     "sqlite_vec",
     "onnxruntime",
     "numpy",
+    # docx 应用内富文本编辑写回（app/viewers/docx_edit.py 运行期 import）
+    "docx",
+    # 图片本地 OCR：图像解码/几何计算为运行期延迟 import（引擎子模块见上方）
+    "cv2",
+    "pyclipper",
+    "shapely",
+    "six",
 ]
 
 datas = [("static", "static")]
 # sqlite_vec.load() 按包内相对路径找 vec0.dll，必须原样带进包
 datas += collect_data_files("sqlite_vec", includes=["*.dll"])
+# RapidOCR 的 PP-OCRv3 检测/识别/方向分类 ONNX 模型与 config.yaml（约 13MB），
+# 按包内相对路径加载，必须完整随包，否则 OCR 在冻结包里不可用
+datas += collect_data_files("rapidocr_onnxruntime")
 binaries = collect_dynamic_libs("sqlite_vec")
 binaries += collect_dynamic_libs("onnxruntime")
+binaries += collect_dynamic_libs("cv2")
+binaries += collect_dynamic_libs("shapely")
 
 # 本地 embedding 模型：有就内置（离线开箱可用），没有则运行期按需下载
 _models = Path("models")

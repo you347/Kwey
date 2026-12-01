@@ -155,11 +155,14 @@ def main() -> int:
         "sqlite_vec": (info.get("sqlite_vec") or {}).get("ok", False),
         "onnxruntime": (info.get("onnxruntime") or {}).get("ok", False),
         "embed_model": (info.get("embed_model") or {}).get("ok", False),
+        "docx": (info.get("docx") or {}).get("ok", False),
+        "rapidocr": (info.get("rapidocr") or {}).get("ok", False),
+        "cv2": (info.get("cv2") or {}).get("ok", False),
     }
     for name, ok in checks.items():
         print(f"[build] {name:14s} {'OK' if ok else 'FAIL'}")
     for name, ok in optional.items():
-        print(f"[build] {name:14s} {'OK' if ok else '缺失（语义检索会降级/按需下载）'}")
+        print(f"[build] {name:14s} {'OK' if ok else '缺失（对应增强功能不可用/降级）'}")
     if not all(checks.values()):
         print("[build] 自检未通过：该产物在目标机器上可能无法启动")
         return 1

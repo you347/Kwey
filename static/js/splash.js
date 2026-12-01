@@ -1,15 +1,15 @@
-/* ============ Kwey 开屏：交互式拉链 + 登录/注册 ============
+/* ============ Kwey 开屏：交互式拉链 + 选择知识库 ============
    设计意图：拉链 = 解压知识库。品牌字标入场后拉头停在起点"呼吸"引导，
    用户按住拉头沿右上→左下对角线拖动，链齿按进度实时分离；
    拖到末端（≥97%）触发揭幕，中途松手整条回弹。
+   揭幕后：已恢复知识库则直达工作区，否则展示「选择知识库」层。
    动效只操作 transform/opacity；prefers-reduced-motion 下整段跳过。
    ================================================================ */
 
 import { api, reportError } from './api.js';
 import { emit } from './state.js';
-import { $, bindFolderPicker } from './utils.js';
+import { $, bindFolderPicker, confirmDialog, escapeHtml } from './utils.js';
 
-const ZIP_MS = 1700;        // （保留常量：回弹动画基准）
 const TOOTH_MS = 280;       // 单颗齿分离过渡时长
 const SLIDE_MS = 620;       // 两半遮罩滑出时长
 const BRAND_HOLD = 350;     // 字标停留后才允许交互
@@ -201,139 +201,209 @@ function enableInteractiveZip(zip) {
 
 function finishSplash(openTarget) {
   const splash = $('#splash');
+  if (!splash) return;
   splash.classList.add('is-open');
   setTimeout(() => {
-    if (openTarget === 'login') {
-      const login = $('#login');
-      login.classList.remove('hidden');
-      requestAnimationFrame(() => login.classList.add('in'));
-      const input = $('#login-vault-path');
-      input.value = localStorage.getItem(LS_KEY) || '';
-      setTimeout(() => input.focus(), 450);
-    }
+    if (openTarget === 'picker') showPicker();
   }, 140);
   setTimeout(() => splash.remove(), SLIDE_MS + 160);
 }
 
-function initSplash(openTarget) {
+function initSplash() {
   const zip = buildZip();
   enableInteractiveZip(zip);
 }
 
-/* ---------------------------------------------------------------- 登录/注册 */
+/* ---------------------------------------------------------------- 选择知识库 */
 
-async function submitLogin(form) {
-  const input = $('#login-vault-path');
-  const path = input.value.trim();
-  const btn = $('#login-submit');
-  const status = $('#login-status');
-  if (!path) { status.textContent = '请选择文件夹，或输入绝对路径'; input.focus(); return; }
-  await openVault(path, btn, status);
-  input.focus();
+let splashTarget = 'picker'; // 'picker' | 'app'
+let switching = false;
+
+/** 显示选择知识库层（移除 hidden 后触发入场过渡）。 */
+function showPicker() {
+  const picker = $('#picker');
+  if (!picker) return;
+  picker.classList.remove('hidden');
+  requestAnimationFrame(() => picker.classList.add('in'));
+  renderPicker();
+  setTimeout(() => $('#picker-path')?.focus(), 450);
 }
 
-async function submitSignup(form) {
-  const input = $('#signup-path');
-  const btn = $('#signup-submit');
-  const status = $('#login-status');
-  const path = input.value.trim();
-  if (!path) { status.textContent = '请选择一个文件夹（可在对话框中新建）'; input.focus(); return; }
-  await openVault(path, btn, status, '创建中…', '创建并进入');
-  input.focus();
+/** 格式化最近打开时间为本地 YYYY-MM-DD HH:mm；解析失败返回原串。 */
+function formatTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-async function openVault(path, btn, status, loadingText = '正在拉开…', idleText = '') {
-  btn.disabled = true;
-  if (loadingText) btn.textContent = loadingText;
-  status.textContent = '';
+/** 渲染最近知识库列表；失败时显示错误文案，手动输入路径仍可用。 */
+async function renderPicker() {
+  const box = $('#picker-recent');
+  if (!box) return;
+  box.innerHTML = '<div class="panel-empty">正在加载最近知识库…</div>';
+  let data;
   try {
-    const info = await api.post('/api/vault/open', { path });
-    localStorage.setItem(LS_KEY, path);
-    const login = $('#login');
-    login.classList.add('is-done');
-    setTimeout(() => login.remove(), 500);
+    data = await api.get('/api/vaults/recent');
+  } catch (err) {
+    const msg = err && err.message ? err.message : '最近知识库加载失败';
+    box.innerHTML = `<div class="panel-empty">${escapeHtml(msg)}</div>`;
+    return;
+  }
+  const items = (data && Array.isArray(data.items) ? data.items : []).slice(0, 20);
+  if (!items.length) {
+    box.innerHTML = '<div class="panel-empty">（还没有知识库，选择文件夹创建第一个）</div>';
+    return;
+  }
+  box.innerHTML = items.map((item) => {
+    const missing = !item.exists;
+    const cls = `picker__item${missing ? ' picker__item--missing' : ''}`;
+    const disabled = missing ? ' disabled aria-disabled="true"' : '';
+    const path = escapeHtml(item.path);
+    return `<button type="button" class="${cls}" data-path="${path}"${disabled}>
+      <span class="picker__item-name">${escapeHtml(item.name || item.path)}</span>
+      <span class="picker__item-path">${path}</span>
+      <span class="picker__item-time">${missing ? '目录缺失 · ' : ''}${escapeHtml(formatTime(item.last_opened))}</span>
+    </button>`;
+  }).join('');
+}
+
+function setBusy(busy) {
+  const btn = $('#picker-submit');
+  if (!btn) return;
+  btn.disabled = busy;
+  btn.textContent = busy ? '正在打开…' : '打开 / 注册知识库';
+}
+
+/** 打开/注册知识库：409 时二次确认后带 force 重试一次。 */
+async function openVault(path) {
+  const target = String(path || '').trim();
+  const status = $('#picker-status');
+  if (!target) {
+    if (status) status.textContent = '请选择文件夹，或输入绝对路径';
+    $('#picker-path')?.focus();
+    return;
+  }
+  if (switching) return;
+  switching = true;
+  setBusy(true);
+  if (status) status.textContent = '';
+  try {
+    let info;
+    try {
+      info = await api.post('/api/vault/open', { path: target });
+    } catch (err) {
+      if (err && err.code === 409) {
+        const ok = await confirmDialog(`${err.message}\n\n仍然打开吗？`, {
+          title: '选择知识库根文件夹', danger: true, confirmText: '仍然打开',
+        });
+        if (!ok) {
+          if (status) status.textContent = err.message || '打开失败';
+          return;
+        }
+        info = await api.post('/api/vault/open', { path: target, force: true });
+      } else {
+        throw err;
+      }
+    }
+    localStorage.setItem(LS_KEY, target);
+    const picker = $('#picker');
+    if (picker) {
+      picker.classList.add('is-done');
+      setTimeout(() => picker.remove(), 500);
+    }
     emit('vault-opened', info);
   } catch (err) {
-    status.textContent = err && err.message ? err.message : '打开失败';
-    btn.disabled = false;
-    if (idleText) btn.textContent = idleText;
+    if (status) status.textContent = err && err.message ? err.message : '打开失败';
+  } finally {
+    switching = false;
+    setBusy(false);
   }
 }
 
-function switchTab(name) {
-  const tabs = document.querySelectorAll('#login-tabs .login__tab');
-  tabs.forEach((b) => b.classList.toggle('login__tab--active', b.dataset.tab === name));
-  for (const pane of ['signin', 'signup']) {
-    const el = $(`#tab-${pane}`);
-    const show = pane === name;
-    el.classList.toggle('hidden', !show);
-    if (show) { // 重新触发入场动画
-      el.style.animation = 'none';
-      void el.offsetHeight;
-      el.style.animation = '';
-    }
-  }
-  $('#login-status').textContent = '';
+/** 跳过选择：收起选择层，进入应用欢迎屏。 */
+function skipPicker() {
+  const picker = $('#picker');
+  if (!picker) return;
+  picker.classList.add('is-done');
+  setTimeout(() => picker.remove(), 500);
 }
 
-function bindLogin() {
-  const form = $('#login-form');
-  form.addEventListener('submit', (e) => {
+function bindPicker() {
+  const recent = $('#picker-recent');
+  if (recent) {
+    recent.addEventListener('click', (e) => {
+      const item = e.target.closest('.picker__item');
+      if (!item || item.disabled || item.classList.contains('picker__item--missing')) return;
+      openVault(item.dataset.path);
+    });
+    recent.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const item = e.target.closest('.picker__item');
+      if (!item) return;
+      e.preventDefault();
+      if (item.disabled || item.classList.contains('picker__item--missing')) return;
+      openVault(item.dataset.path);
+    });
+  }
+  $('#picker-submit')?.addEventListener('click', () => openVault($('#picker-path')?.value));
+  const input = $('#picker-path');
+  input?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
     e.preventDefault();
-    const active = document.querySelector('#login-tabs .login__tab--active');
-    if (active && active.dataset.tab === 'signup') submitSignup(form);
-    else submitLogin(form);
-  });
-  document.querySelectorAll('#login-tabs .login__tab').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    openVault(input.value);
   });
   // 系统文件夹选择（仅桌面模式 pywebview 桥可用时显示按钮）
-  bindFolderPicker('login-pick', 'login-vault-path');
-  bindFolderPicker('signup-pick', 'signup-path');
-  // 逃生口：跳过登录层，回到原欢迎屏流程
-  $('#login-skip').addEventListener('click', () => {
-    const login = $('#login');
-    login.classList.add('is-done');
-    setTimeout(() => login.remove(), 500);
-  });
+  bindFolderPicker('picker-pick', 'picker-path');
+  $('#picker-skip')?.addEventListener('click', skipPicker);
 }
 
 /* ---------------------------------------------------------------- 入口 */
 
-let splashTarget = 'login'; // 'login' | 'app'
-
 async function boot() {
-  bindLogin();
+  bindPicker();
   if (reduceMotion) {
     // 降级：跳过整段动画，直接揭示目标界面
-    $('#splash').remove();
+    $('#splash')?.remove();
     await revealWithoutSplash();
     return;
   }
   try {
     const health = await api.get('/api/health');
-    splashTarget = health.vault ? 'app' : 'login';
-  } catch { splashTarget = 'login'; }
-  if (splashTarget === 'app') $('#login').remove();
-  initSplash(splashTarget);
+    splashTarget = health && health.vault ? 'app' : 'picker';
+  } catch {
+    splashTarget = 'picker';
+  }
+  if (splashTarget === 'app') $('#picker')?.remove();
+  initSplash();
 }
 
 async function revealWithoutSplash() {
+  let hasVault = false;
   try {
     const health = await api.get('/api/health');
-    if (health.vault) { $('#login').remove(); return; }
-  } catch { /* 按 login 处理 */ }
-  const login = $('#login');
-  login.classList.remove('hidden');
-  login.classList.add('in');
-  const input = $('#login-vault-path');
-  input.value = localStorage.getItem(LS_KEY) || '';
-  input.focus();
+    hasVault = Boolean(health && health.vault);
+  } catch { /* 视作未打开，进入选择层 */ }
+  if (hasVault) {
+    $('#picker')?.remove();
+    return;
+  }
+  const picker = $('#picker');
+  if (!picker) return;
+  picker.classList.remove('hidden');
+  picker.classList.add('in');
+  renderPicker();
+  $('#picker-path')?.focus();
 }
 
 boot().catch((err) => {
-  // 兜底：开屏任何异常都不能挡住主界面
+  // 兜底：开屏任何异常都不能挡住主界面，仍展示选择知识库层
   document.getElementById('splash')?.remove();
-  document.getElementById('login')?.classList.remove('hidden');
+  const picker = document.getElementById('picker');
+  if (picker) {
+    picker.classList.remove('hidden');
+    picker.classList.add('in');
+  }
   reportError(err);
 });

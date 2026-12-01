@@ -60,10 +60,10 @@ export function fuzzyScore(query, text) {
   return score - Math.floor(t.length / 20);
 }
 
-/** Toast 提示（退场带淡出动画）。 */
+/** Toast 提示（退场带淡出动画）；返回元素，便于调用方提前移除。 */
 export function toast(message, type = 'info', duration = 3200) {
   const box = document.getElementById('toasts');
-  if (!box) return;
+  if (!box) return null;
   const el = document.createElement('div');
   el.className = `toast${type === 'error' ? ' toast--error' : ''}${type === 'success' ? ' toast--success' : ''}`;
   el.textContent = message;
@@ -72,6 +72,7 @@ export function toast(message, type = 'info', duration = 3200) {
     el.classList.add('toast--out');
     setTimeout(() => el.remove(), 200);
   }, duration);
+  return el;
 }
 
 /** 确认浮层（应用内样式化对话框，异步）。 */

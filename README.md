@@ -89,15 +89,35 @@
 | B1 | **Bases 式结构化视图**：frontmatter 属性 → 表格/卡片/列表三视图，表头排序、单元格就地编辑（写回 frontmatter，正文一字不动）、分组小计与页脚聚合；定义存 `views/*.base`（YAML，随 git 同步），兼容 Obsidian Bases 子集 | ribbon「视图」/ 命令「打开视图」；`/api/views`、`/api/views/query`、`PUT /api/views/cell`；MCP `kwey.views.list/query/save` |
 | B1b | **AI 建视图**：一句话描述 → 只读真实字段清单 → 生成定义 → 先预览再落盘（绝不自动保存） | 视图浮层「AI 建视图」；`POST /api/views/ai` |
 | B2 | **语义检索进包**：`sqlite-vec`（`vec0` 虚拟表，cosine）+ 纯 Python BERT 分词 + `onnxruntime` 跑 bge-small-zh-v1.5（24MB，已随包分发）→ 离线语义召回；embedder 链 `local → API → sentence-transformers → hashing`，后端链 `sqlite-vec → chroma → null` | 设置页「语义检索」：开关/后端/Embedder/权重/下载模型/重建/试查；`/api/vector/status|model/download|reindex|search` |
-| B3 | **安装器 + 告知式更新**：Inno Setup 脚本生成单文件安装包（`PrivilegesRequired=lowest`，装到 `%LOCALAPPDATA%\Programs\Kwey`，卸载保留用户数据）；启动 6 小时后检查一次 Gitee Release（回落 tags → GitHub），只提示不静默替换 | `python build.py --installer`；设置页「关于 → 检查更新」；`GET /api/update/check` |
+| B3 | **安装器 + 告知式更新**：Inno Setup 脚本生成单文件安装包（`PrivilegesRequired=lowest`，默认装到 `%LOCALAPPDATA%\Programs\Kwey`，安装向导可选择任意可写目录；安装标记写入 `HKCU\Software\Kwey`，已安装时提示重新安装/升级；卸载保留用户数据）；启动 6 小时后检查一次 Gitee Release（回落 tags → GitHub），只提示不静默替换 | `python build.py --installer`；设置页「关于 → 检查更新」；`GET /api/update/check` |
 | B4 | **知识体检**：孤立 / 断链 / 近重复（3-gram Jaccard）/ 空笔记 / 陈旧 / 无标签六类，加权扣分给 0~100 健康分；一键修复走 VaultService（空笔记进回收站、断链降级纯文本、批量补标签） | ribbon「知识体检」/ 命令；`GET /api/diagnose`、`POST /api/diagnose/fix`；MCP `kwey.diagnose` |
 | B5 | **快速捕获 + AI 收件箱**：`Ctrl+Shift+Space` 一句话进 `inbox/`（自动时间戳、`captured: true`）；整理延后——AI 为每条建议标题/目录/标签，人勾选后批量应用（移动 + 改名自动重写链接） | ribbon「捕获」「收件箱」；`POST /api/capture`、`GET /api/inbox`、`POST /api/inbox/suggest|apply`；MCP `kwey.capture` |
 
 - 设计取舍：视图定义、收件箱笔记都是**用户资产**（放 vault 内、普通 Markdown/YAML），`.kwey/` 只放索引与凭据；体检与 AI 建视图**只读不写**，落盘一律由人确认。
 
+### Wave C（文档与图片：从只读预览到可编辑）
+
+| 能力 | 说明 | 入口 |
+|---|---|---|
+| 文档只读预览 + 全文索引 | docx / doc（依赖 LibreOffice）/ xlsx / xls / pdf / txt / csv 等；转换 HTML 全部经白名单消毒，预览缓存按 mtime 失效 | 文件树点开即可 |
+| **docx 应用内富文本编辑** | 标题/加粗/斜体/下划线/删除线/列表/引用/表格/图片/超链接；以原文件为模板保留样式与页面设置；保存前**自动备份原文件**到 `.kwey/backups/`（每文件留 10 份）；`base_mtime` 409 乐观锁 | 查看器「编辑」；`GET/PUT /api/docx` |
+| **外部打开** | 任意文件用系统默认应用（Word/WPS 等）打开编辑，零格式损失；保存后点「刷新」 | 查看器「外部打开」；`POST /api/system/open-external` |
+| **图片基础编辑** | 旋转（90° 步进）/ 水平垂直翻转 / 拖拽框选裁剪 / 缩放；覆盖原图自动备份，或 `save_as` 另存副本；gif/svg/heic 等不写回 | 图片查看器工具条；`POST /api/image/transform` |
+| **图片本地 OCR** | RapidOCR + ONNX 离线识别（不联网），结果缓存 `.kwey/ocr/`；可复制文本或一键生成同名 `.ocr.md` 笔记（随之纳入全文检索） | 图片查看器「提取文字」；`POST /api/image/ocr` |
+
+- 安全加固（同批）：附件上传 200MB 上限（分块读取，413 拒绝）；`to_abs` 增加 resolve 包含校验，符号链接/junction 越出 vault 一律拒绝；文本抽取失败落日志；500 不再回显内部异常细节。
+
 ### 界面外壳（Obsidian 式）
 
-左侧 **ribbon** + 左右多 tab 面板（文件/搜索/标签/书签/最近/大纲/回收站 · 反链/本地图谱）、可拖拽分隔条与宽度记忆、状态栏（字数/光标行列/路径/保存/索引）、全量 SVG 图标、0.5px 微边框、单一强调色、4 档字号、`prefers-reduced-motion` 降级。
+左侧 **ribbon** + 左右多 tab 面板（文件/知识库/搜索/标签/书签/最近/大纲/回收站 · 反链/本地图谱）、可拖拽分隔条与宽度记忆、状态栏（字数/光标行列/路径/保存/索引）、全量 SVG 图标、0.5px 微边框、单一强调色、4 档字号、`prefers-reduced-motion` 降级。
+
+**Editorial Ink 视觉体系（v4）**：深色「夜墨·琥珀」/ 浅色「晨纸·朱砂」双主题；品牌与标题使用中文衬线字体栈（Source Han Serif → Noto Serif SC → Songti，离线可用），正文保持无衬线；编辑区为居中纸张卡片、标签栏为书签索引卡、ribbon 有缎带式当前项指示；背景带缓慢漂移的环境光与极细纸面颗粒。实现集中在 `static/css/themes.css`（token）与 `static/css/editorial.css`（设计层），纯 CSS 覆盖、不改功能结构，删除 editorial.css 引用即可回退。
+
+**知识库根目录模型（v0.5.0）**：打开或注册知识库时选择的本地文件夹就是知识库**最高根目录**，Kwey 只在其内部读写，不提供「返回上一级」；标题栏菜单可「切换知识库（选择根文件夹）」、打开左栏「知识库」面板，或重新载入当前库。打开前经 `/api/vault/inspect` 快速预检：盘根拒绝、非已有 `.kwey` 且文件数超过 5000 时要求二次确认，全量扫描在后台线程池执行（不会阻塞界面）。文件树右键「在资源管理器中打开」——文件夹直接打开、文件定位选中（`POST /api/system/open-external` 支持目录与 `reveal` 参数）。
+
+**启动自动恢复与知识库面板（v0.5.0）**：启动时自动恢复**上次打开的知识库**（只尝试最近一条；目录已删除或打开失败则视为首次使用，不阻断启动）。没有可恢复的知识库时，开屏显示「选择你的知识库」层——最近列表（最多 20 个，缺失项标灰）+ 打开/注册新文件夹，**不再有登录/注册表单**。左栏「知识库」面板管理最近打开过的 20 个知识库：当前项带「当前」徽标，缺失项标「目录缺失」；点击切换，右键「从最近列表移除」（只移除记录，不删目录）。历史独立于 vault，存于用户数据目录 `%LOCALAPPDATA%\Kwey\vaults.json`（可用 `KWEY_VAULTS_FILE` 覆盖），不写入任何 vault。
+
+**窗口化体验（v0.4.2）**：PyInstaller 窗口化运行时统一为控制台子进程（git / soffice 等）加 `CREATE_NO_WINDOW` 与隐藏 `STARTUPINFO`，启动/加载/快照不再闪命令行黑框；源码运行不受影响。
 
 ## 快捷键
 
@@ -128,7 +148,7 @@ python kwey_mcp.py --vault "D:/my/notes"
 curl -H "X-Kwey-Token: <token>" "http://127.0.0.1:17630/api/agent/health"
 ```
 
-默认端口 `17630`。首启未指定 `--vault` 时，在登录层/设置页选择 vault 文件夹。
+默认端口 `17630`。未指定 `--vault` 时，启动会自动恢复上次打开的知识库；没有可恢复项时，在开屏「选择你的知识库」层选择或注册文件夹（也可稍后在设置页/标题栏切换）。
 
 ### MCP Streamable HTTP（挂在运行中的服务上）
 
@@ -165,6 +185,7 @@ python build.py --console          # 带控制台的调试版，便于看 traceb
 python build.py --skip-build       # 只重打 zip / 安装器，不重新跑 PyInstaller
 ```
 
+- 安装包支持**自定义安装位置**（默认 `%LOCALAPPDATA%\Programs\Kwey`，向导中可改到任意当前用户可写目录，并记住上次位置）；安装标记写入 `HKCU\Software\Kwey`（`InstallDir` / `Version` / `InstalledAt`），安装器启动时读取标记（并兼容 Inno 自动维护的 Uninstall 项）判断已安装，提示重新安装/升级，**避免重复部署**。
 - 分发时**整个 `release/Kwey/` 目录一起给**（`Kwey.exe` 与 `_internal/` 必须同级）；或直接发 zip / 安装包。
 - 目标机要求：Windows 10 1809+ / Windows 11；**WebView2 Runtime**（Win11 自带，Win10 需装 Evergreen Runtime）；`.NET Framework 4.7.2+`（系统自带）。缺 WebView2 时自动降级为浏览器模式。
 - **语义检索开箱可用**：`sqlite-vec` 与 `onnxruntime` 随包分发，`bge-small-zh-v1.5`（24MB）打进 `_internal/models/`，无需联网下载。若换机器/删了模型，设置页可一键重新下载（hf-mirror → huggingface.co 双源）。
@@ -189,7 +210,7 @@ Kwey/
 ├── build.py                # 一键打包（PyInstaller）+ zip + 可选安装器 + 产物自检
 ├── kwey.spec               # 打包配置：onedir、static/models、sqlite-vec/onnxruntime 二进制、图标
 ├── kwey_mcp.py             # MCP stdio 入口（薄封装，实现见 app/agent/mcp_stdio.py）
-├── installer/kwey.iss      # Inno Setup 6 脚本（单文件安装包，卸载保留用户数据）
+├── installer/kwey.iss      # Inno Setup 6 脚本（自定义安装位置 + 注册表已安装标记 + 卸载保留数据）
 ├── tools/make_icon.py      # 生成 static/icons/kwey.ico（7 尺寸）
 ├── models/bge-small-zh-v1.5/  # 本地 embedding 模型（ONNX，24MB，随包分发）
 ├── app/
@@ -200,11 +221,11 @@ Kwey/
 │   ├── views/              # B1：query（内存查询引擎）/ schema（字段推断）/ store（*.base）
 │   ├── index/              # SQLite FTS5 + 链接图 + sqlite_vec / onnx_embedder / models
 │   ├── parser/             # frontmatter / wikilink / tags / renderer / outline
-│   ├── vault/              # VaultService 统一写路径 + watcher + 链接重写 + 回收站 + snapshots
-│   └── api/                # REST 路由（system/notes/files/search/graph/trash/templates/export/
+│   ├── vault/              # VaultService 统一写路径 + watcher + 链接重写 + 回收站 + snapshots + registry（最近知识库）
+│   └── api/                # REST 路由（system/vaults/notes/files/search/graph/trash/templates/export/
 │                           #   agent/organize/history/provider/views/vector/update/diagnose/inbox）
 ├── static/
-│   ├── index.html          # 三栏 + ribbon + 面板 + 浮层 + 设置页 + 登录/开屏
+│   ├── index.html          # 三栏 + ribbon + 面板 + 浮层 + 设置页 + 选择知识库/开屏
 │   ├── css/                # themes/base/layout/panels/shell/editor/splash
 │   ├── js/                 # 52 个 ES Module（无构建链），含 bases / diagnose / capture / inbox
 │   └── vendor/codemirror/  # vendored CM5（缺失时自动降级增强 textarea）
@@ -223,12 +244,14 @@ Kwey/
 ## 测试
 
 ```bash
-python -m pytest tests/ -v            # 全量：1099 passed / 5 skipped
+python -m pytest tests/ -v            # 全量：1500+ 用例（含 docx/图片编辑/OCR 集成测试）
 python -m pytest tests/ -m perf -v    # 仅性能基准
 ```
 
 ## 已知限制 / 未实现
 
+- **docx 应用内编辑面向基础排版**：分栏、文本框、浮动图片、页眉页脚正文等复杂排版会在写回时简化或丢失（保存前自动备份原文件到 `.kwey/backups/`，可随时找回）；需要完整排版请用查看器「外部打开」走 Word/WPS。`.doc` 老格式保持只读 + 外部打开。
+- **图片编辑仅覆盖静态位图**（png/jpg/jpeg/webp/bmp/tif/tiff）；gif 动图、svg、heic/avif 不提供写回，避免动画丢失或编码缺失。OCR 为本地小模型，手写体/复杂版式识别率有限。
 - ⚠️ **值班「试跑」会真调模型、真计费**：配置了 Provider 时，值班试跑与会话蒸馏都会发起真实补全请求（按你的 endpoint 计费）。只想验证流程时，请先在设置页把 endpoint 清空——此时走规则版，不产生任何调用。质检与演示前务必确认这一点。
 - **值班 / 会话蒸馏的人工审批**：提案不会自动落盘。批准是两步——先返回改动清单，人确认后才签发一次性凭据并写入；凭据绑定提案 id + 版本 + 哈希，用后即废。桌面端与浏览器走同一套应用内确认框。
 - 编辑器为 **CodeMirror 5**（vendored）；`split` 指同一篇笔记的源码+预览并排；**P1-19 两篇独立笔记对照编辑已实现**：`Ctrl+Shift+S` / 工具栏分屏按钮 / 文件树与标签右键「在右屏打开」，副屏有独立标签栏、独立编辑器实例与独立保存（`splitview.js` + `tabs.paneState('secondary')`）。

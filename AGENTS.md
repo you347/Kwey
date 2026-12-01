@@ -13,7 +13,7 @@
 
 | 目录 | 作用 | Agent 规则 |
 |---|---|---|
-| `.kwey/` | `index.db`（FTS5+链接图）、`settings.json`、`provider.json` | **禁止手工修改**。索引损坏 → 删 `index.db` 重开自动重建；设置经设置页/配置 API 修改 |
+| `.kwey/` | `index.db`（FTS5+链接图）、`settings.json`、`provider.json`；另有派生缓存 `previews/`、`ocr/` 与覆盖写自动备份 `backups/` | **禁止手工修改**。索引损坏 → 删 `index.db` 重开自动重建；设置经设置页/配置 API 修改；`backups/` 存放 docx/图片覆盖写前的原文件（每文件留 10 份），找回时复制回 vault 即可 |
 | `.trash/` | 回收站 | 恢复/清空走服务（REST /trash API），不手工挪文件 |
 | `.git/` | git 快照（可选，默认关闭） | 只读；回滚走 `/api/history` API |
 | `templates/` | 模板目录（不进索引） | 经模板 API 读取，不当作普通笔记 |

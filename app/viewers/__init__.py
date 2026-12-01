@@ -132,6 +132,7 @@ def preview_file(paths: AppPaths, rel: str, *, refresh: bool = False) -> Dict[st
         "format": ext.lstrip("."),
         "title": abs_path.name,
         "size": size,
+        "mtime": abs_path.stat().st_mtime,
     }
     if ext in IMAGE_EXTS:
         # 图片不参与全文索引：显式标注「不适用」，避免文件树出现未索引角标

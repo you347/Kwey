@@ -225,3 +225,88 @@
 .kwey-doc img {
   max-width: 100%;
 }
+/* ---- docx 应用内富文本编辑 ---- */
+.docx-editor__toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.docx-editor__area {
+  outline: none;
+  min-height: 50vh;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.docx-editor__area:focus {
+  border-color: var(--accent);
+}
+
+/* ---- 图片裁剪模式 ---- */
+.crop-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.crop-wrap .file-viewer__image {
+  cursor: crosshair;
+}
+
+.crop-selection {
+  position: absolute;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.crop-selection.hidden {
+  display: none;
+}
+
+/* ---- OCR 结果面板 ---- */
+.ocr-panel {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+}
+
+.ocr-panel__head {
+  margin-bottom: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.ocr-panel__text {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.ocr-panel__actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}

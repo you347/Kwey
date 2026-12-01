@@ -19,6 +19,7 @@ import re
 import shutil
 import threading
 import time
+import hashlib
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -193,8 +194,35 @@ class VaultService:
             self._watcher.stop()
 
     def open_vault(self) -> Dict[str, Any]:
-        """全量扫描建索引，广播 INDEX_READY，返回 vault 信息。"""
+        """打开 vault：已有索引直接可用，缺失时才全量扫描重建。
+
+        每次启动都 ``full_scan`` 会把整库（含图片 OCR / docx 抽取）重做一遍，
+        大库启动期间长时间无 vault，预览与设置全部不可用。磁盘 Markdown 仍是
+        唯一事实源；已有索引先服务 UI，启动后的文件变化由 watcher 增量更新。
+        需要强制重建时删除 ``.kwey/index.db`` 再打开即可（与索引损坏恢复一致）。
+        """
         with self.lock:
+            ready = False
+            existing = 0
+            try:
+                # full_scan 完成会写 index_ready_at；有标记说明上次已建过索引，
+                # 即使库内没有 Markdown（纯附件库）也不应每次启动重扫附件/OCR。
+                ready = bool(self.db.get_meta("index_ready_at"))
+                existing = int(self.db.count_notes())
+            except Exception:  # noqa: BLE001 —— 元信息/计数失败按未建索引处理
+                ready = False
+                existing = 0
+            if ready:
+                # 已有索引只加载不重建；但内存 LinkGraph 必须从索引恢复，
+                # 否则所有 wikilink 解析/反链/图谱都会失效（“目标不存在”误报）。
+                try:
+                    self.indexer.restore_graph()
+                except Exception:  # noqa: BLE001 —— 图恢复失败不阻塞打开，仅降级
+                    logger.exception("恢复链接图失败（链接预览/反链可能不可用）")
+                self.eventbus.publish(VaultEvent(EventType.INDEX_READY, path=""))
+                info = self.info()
+                info["note_count"] = existing
+                return info
             count = self.indexer.full_scan()
             self.eventbus.publish(VaultEvent(EventType.INDEX_READY, path=""))
             info = self.info()
@@ -466,6 +494,168 @@ class VaultService:
                 "updated": True,
                 "links_changed": links_changed,
                 "mtime": abs_path.stat().st_mtime,
+            }
+
+    # ------------------------------------------------------------------ docx
+    def _backup_binary(self, rel: str, abs_path: Path, keep: int = 10) -> str:
+        """二进制文档覆盖写前自动备份到 .kwey/backups/，每文件保留最近 keep 份。
+
+        返回 vault 相对备份路径；备份失败不阻断保存（记日志），但调用方须知
+        备份只是后悔药，主写路径的原子写与 409 乐观锁仍是主防线。
+        """
+        root = self.paths.ensure_root()
+        key = hashlib.sha1(rel.encode("utf-8")).hexdigest()[:16]
+        backup_dir = root / ".kwey" / "backups" / key
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = backup_dir / f"{stamp}-{abs_path.name}"
+        counter = 1
+        while target.exists():
+            target = backup_dir / f"{stamp}-{counter}-{abs_path.name}"
+            counter += 1
+        shutil.copyfile(abs_path, target)
+        backups = sorted(
+            backup_dir.glob(f"*-{abs_path.name}"), key=lambda p: p.name, reverse=True
+        )
+        for old in backups[keep:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        return normalize_rel(str(target.relative_to(root)))
+
+    def read_docx(self, rel: str) -> Dict[str, Any]:
+        """docx 编辑读取：消毒 HTML（复用预览缓存）+ mtime 乐观锁基线。"""
+        from app.viewers import preview_file
+
+        with self.lock:
+            rel = _validate(rel)
+            abs_path = self.paths.to_abs(rel)
+            if abs_path.suffix.lower() != ".docx":
+                raise HTTPException(status_code=415, detail="仅 .docx 支持应用内编辑")
+            if not abs_path.is_file():
+                raise HTTPException(status_code=404, detail=f"文件不存在: {rel}")
+            data = preview_file(self.paths, rel)
+            return {
+                "path": rel,
+                "html": data.get("html", ""),
+                "mtime": abs_path.stat().st_mtime,
+                "size": abs_path.stat().st_size,
+            }
+
+    def write_docx(
+        self,
+        rel: str,
+        html: str,
+        base_mtime: Optional[float] = None,
+        *,
+        actor: Optional[ActorContext] = None,
+    ) -> Dict[str, Any]:
+        """docx 富文本写回：消毒 → 以原文件为模板重建 → 备份 → 原子写 → 重索引。"""
+        from app.viewers.docx_edit import DocxBuildError, html_to_docx_bytes
+        from app.viewers.render import sanitize_html
+
+        with self.lock:
+            rel = _validate(rel)
+            abs_path = self.paths.to_abs(rel)
+            if abs_path.suffix.lower() != ".docx":
+                raise HTTPException(status_code=415, detail="仅 .docx 支持应用内编辑")
+            if not abs_path.is_file():
+                raise HTTPException(status_code=404, detail=f"文件不存在: {rel}")
+
+            disk_mtime = abs_path.stat().st_mtime
+            if base_mtime is not None and abs(disk_mtime - float(base_mtime)) > 1e-6:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"文档已被外部修改（mtime 冲突），请刷新后重试: {rel}",
+                )
+
+            try:
+                data = html_to_docx_bytes(sanitize_html(html), template=abs_path)
+            except DocxBuildError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+            try:
+                backup = self._backup_binary(rel, abs_path)
+            except OSError:
+                logger.warning("docx 备份失败（继续保存）: %s", rel, exc_info=True)
+                backup = ""
+            self._atomic_write_bytes(abs_path, data)
+            self._mark_self_write(rel)
+            ctx = resolve_actor(actor)
+            if ctx.kind == "unknown":
+                ctx = SYSTEM_ACTOR
+            try:
+                self.provenance.record_write_bytes(rel, data, ctx, action="write_docx")
+            except Exception:  # noqa: BLE001 —— 溯源失败不阻断写盘
+                logger.warning("溯源基线记录失败（不影响写盘）: %s", rel, exc_info=True)
+            self.indexer.reindex_attachment(rel)
+            self.eventbus.publish(VaultEvent(EventType.UPDATED, path=rel))
+            self._auto_snapshot("update", rel)
+            return {
+                "updated": True,
+                "mtime": abs_path.stat().st_mtime,
+                "size": len(data),
+                "backup": backup,
+            }
+
+    # ------------------------------------------------------------------ image
+    def write_image(
+        self,
+        rel: str,
+        data: bytes,
+        base_mtime: Optional[float] = None,
+        *,
+        save_as: Optional[str] = None,
+        actor: Optional[ActorContext] = None,
+    ) -> Dict[str, Any]:
+        """图片编辑写回：save_as 另存副本（重名加序号），缺省覆盖原图（409+备份）。"""
+        with self.lock:
+            rel = _validate(rel)
+            abs_path = self.paths.to_abs(rel)
+            if not abs_path.is_file():
+                raise HTTPException(status_code=404, detail=f"文件不存在: {rel}")
+
+            if save_as:
+                new_rel = _validate(save_as)
+                new_rel = AppPaths.unique_path(
+                    new_rel, exists_fn=lambda p: self.paths.to_abs(p).exists()
+                )
+                new_abs = self.paths.to_abs(new_rel)
+                self._atomic_write_bytes(new_abs, data)
+                self._mark_self_write(new_rel)
+                self.indexer.linkgraph.upsert_file(new_rel)
+                self.eventbus.publish(VaultEvent(EventType.CREATED, path=new_rel))
+                self._auto_snapshot("create", new_rel)
+                return {"path": new_rel, "mtime": new_abs.stat().st_mtime, "size": len(data)}
+
+            disk_mtime = abs_path.stat().st_mtime
+            if base_mtime is not None and abs(disk_mtime - float(base_mtime)) > 1e-6:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"图片已被外部修改（mtime 冲突），请刷新后重试: {rel}",
+                )
+            try:
+                backup = self._backup_binary(rel, abs_path)
+            except OSError:
+                logger.warning("图片备份失败（继续保存）: %s", rel, exc_info=True)
+                backup = ""
+            self._atomic_write_bytes(abs_path, data)
+            self._mark_self_write(rel)
+            ctx = resolve_actor(actor)
+            if ctx.kind == "unknown":
+                ctx = SYSTEM_ACTOR
+            try:
+                self.provenance.record_write_bytes(rel, data, ctx, action="write_image")
+            except Exception:  # noqa: BLE001 —— 溯源失败不阻断写盘
+                logger.warning("溯源基线记录失败（不影响写盘）: %s", rel, exc_info=True)
+            self.eventbus.publish(VaultEvent(EventType.UPDATED, path=rel))
+            self._auto_snapshot("update", rel)
+            return {
+                "path": rel,
+                "mtime": abs_path.stat().st_mtime,
+                "size": len(data),
+                "backup": backup,
             }
 
     # ------------------------------------------------------------------ plain text

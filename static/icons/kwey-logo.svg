@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 340" width="760" height="340" role="img" aria-label="Kwey 横版标志">
+  <title>Kwey 横版组合标志</title>
+  <desc>左侧为朱砂 K 徽章，右侧为 Kwey 衬线字标与定位小字。</desc>
+  <svg x="30" y="46" width="240" height="240" viewBox="52 52 408 408">
+    <defs>
+      <mask id="kwey-k-logo">
+        <rect x="0" y="0" width="512" height="512" fill="#fff"/>
+        <path d="M148 116 H204 V240 L294 116 H364 L244 262 L372 396 H298 L204 280 V396 H148 Z" fill="#000"/>
+      </mask>
+    </defs>
+    <rect x="56" y="56" width="400" height="400" rx="96" fill="#B5452C" mask="url(#kwey-k-logo)"/>
+  </svg>
+  <text x="306" y="230" font-family="Source Han Serif SC, Noto Serif SC, Songti SC, SimSun, serif" font-size="176" font-weight="500" letter-spacing="-2" fill="#221E18">Kwey</text>
+  <text x="312" y="288" font-family="Source Han Sans SC, Noto Sans SC, PingFang SC, Microsoft YaHei, sans-serif" font-size="30" letter-spacing="7" fill="#867D6E">本地优先的个人知识库</text>
+</svg>

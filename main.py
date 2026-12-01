@@ -58,6 +58,38 @@ def _open_browser(url: str) -> None:
         pass
 
 
+def _hide_subprocess_windows() -> None:
+    """窗口化打包运行时，隐藏所有控制台子进程窗口（git/soffice 等不再闪黑框）。
+
+    仅 Windows + PyInstaller 冻结包生效；源码模式（python.exe 自带控制台）不处理。
+    ``subprocess.run/call/check_output`` 最终都走 ``Popen``，patch 其构造函数即可
+    全局覆盖，避免遗漏未来新增的调用点。``CREATE_NO_WINDOW`` 只影响控制台窗口，
+    不会影响 WebView2 等 GUI 进程。
+    """
+    if sys.platform != "win32" or not is_frozen():
+        return
+    import subprocess
+
+    if getattr(subprocess.Popen, "_kwey_no_window", False):
+        return
+    original_init = subprocess.Popen.__init__
+
+    def _init(self, *args, **kwargs):
+        flags = int(kwargs.get("creationflags") or 0)
+        kwargs["creationflags"] = flags | subprocess.CREATE_NO_WINDOW
+        startupinfo = kwargs.get("startupinfo")
+        if startupinfo is None:
+            startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = subprocess.SW_HIDE
+        kwargs["startupinfo"] = startupinfo
+        original_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _init
+    subprocess.Popen._kwey_no_window = True
+    subprocess.Popen._kwey_original_init = original_init
+
+
 # --------------------------------------------------------------------- 端口
 def _port_busy(port: int) -> bool:
     """能否在本机回环地址上绑定该端口；绑定失败即视为被占用。"""
@@ -70,7 +102,12 @@ def _port_busy(port: int) -> bool:
 
 
 def _is_running_kwey(port: int) -> bool:
-    """该端口上是否已经跑着一个 Kwey（按 /api/health 契约判定）。"""
+    """该端口上是否已经跑着一个**仍处运行期**的 Kwey（按 /api/health 契约判定）。
+
+    仅 ``status=ok`` 不够：应用进入关闭流程后端口仍可能被占用、health 仍能响应，
+    但其线程池已关闭（``asyncio.to_thread`` 会抛 “cannot schedule new futures after
+    interpreter shutdown”）。这种“半退出”实例不可复用，否则新窗口打开知识库必 500。
+    """
     try:
         with urllib.request.urlopen(
             f"http://127.0.0.1:{port}/api/health", timeout=1.0
@@ -79,7 +116,10 @@ def _is_running_kwey(port: int) -> bool:
     except Exception:  # noqa: BLE001 —— 连不上/不是 JSON 都算不是
         return False
     data = payload.get("data") if isinstance(payload, dict) else None
-    return isinstance(data, dict) and data.get("status") == "ok"
+    if not isinstance(data, dict) or data.get("status") != "ok":
+        return False
+    # 兼容旧版：缺少 lifecycle 字段的实例（可能已是僵尸）一律不复用，宁可换端口新起服务
+    return data.get("lifecycle") == "running"
 
 
 def resolve_port(preferred: int) -> tuple[int, bool]:
@@ -254,15 +294,17 @@ def run_desktop_mode(app, port: int, reuse: bool = False) -> None:
     """桌面模式：uvicorn 后台线程 + pywebview 窗口；pywebview 不可用则降级浏览器。
 
     ``reuse=True`` 表示端口上已有本程序实例，只开窗口不再起第二个服务。
+    窗口关闭后显式停止 uvicorn 并 join：避免进程滞留成“半退出”实例（端口仍占用、
+    线程池已关闭），下次启动复用它会在打开知识库时报 500。
     """
     url = f"http://127.0.0.1:{port}"
+    server = None
+    thread = None
     if not reuse:
-        thread = threading.Thread(
-            target=uvicorn.run,
-            args=(app,),
-            kwargs={"host": "127.0.0.1", "port": port, "log_level": "info"},
-            daemon=True,
+        server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info")
         )
+        thread = threading.Thread(target=server.run, name="kwey-uvicorn", daemon=True)
         thread.start()
         if not _wait_ready(port):
             print(f"[kwey] 服务未在预期时间内就绪: {url}")
@@ -274,6 +316,11 @@ def run_desktop_mode(app, port: int, reuse: bool = False) -> None:
     except Exception as exc:  # noqa: BLE001
         print(f"[kwey] pywebview 不可用（{exc}），降级为浏览器模式: {url}")
         _browse_forever(url)
+    finally:
+        if server is not None:
+            server.should_exit = True
+            if thread is not None:
+                thread.join(timeout=8)
 
 
 def main(argv=None) -> int:
@@ -389,6 +436,10 @@ def _run_diag() -> int:
         "sqlite_vec": probe("sqlite_vec", lambda: __import__("app.index.sqlite_vec", fromlist=["x"]).available()),
         "onnxruntime": {"ok": importlib.util.find_spec("onnxruntime") is not None},
         "embed_model": probe("embed_model", lambda: __import__("app.index.models", fromlist=["x"]).status()),
+        # Wave C：docx 编辑与图片 OCR 的冻结包可用性
+        "docx": {"ok": importlib.util.find_spec("docx") is not None},
+        "rapidocr": probe("rapidocr", lambda: _import_platform("rapidocr_onnxruntime")),
+        "cv2": {"ok": importlib.util.find_spec("cv2") is not None},
         "git": probe("git", _git),
         "port_busy": {str(p): _port_busy(p) for p in (DEFAULT_PORT,)},
     }
@@ -405,6 +456,7 @@ def _run_diag() -> int:
 
 def _run(argv=None) -> int:
     args = parse_args(argv)
+    _hide_subprocess_windows()
     if args.diag:
         return _run_diag()
     _setup_logging(args.debug)
@@ -420,12 +472,20 @@ def _run(argv=None) -> int:
             # 已有实例：不重复起服务，把地址告诉用户即可
             print(f"[kwey] 已有 Kwey 实例在运行: http://127.0.0.1:{port}")
             return 0
-        app = create_app(initial_vault=args.vault, start_watcher=True, desktop=False)
+        app = create_app(
+            initial_vault=args.vault,
+            start_watcher=True,
+            desktop=False,
+            resume_last=(args.vault is None),
+        )
         run_server_mode(app, port, open_browser=not args.no_browser)
         return 0
 
     app = None if reuse else create_app(
-        initial_vault=args.vault, start_watcher=True, desktop=True
+        initial_vault=args.vault,
+        start_watcher=True,
+        desktop=True,
+        resume_last=(args.vault is None),
     )
     run_desktop_mode(app, port, reuse=reuse)
     return 0

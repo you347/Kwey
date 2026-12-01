@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/static/css/splash.css"/>
   <link rel="stylesheet" href="/static/css/slides.css?v=1"/>
   <link rel="stylesheet" href="/static/css/settings-ui.css"/>
+  <link rel="stylesheet" href="/static/css/editorial.css?v=1"/>
 </head>
 <body>
   <!-- ======================= 开屏：拉链解锁 ======================= -->
@@ -33,8 +34,8 @@
     </div>
   </div>
 
-  <!-- ======================= 登录（解锁知识库） ======================= -->
-  <div id="login" class="login hidden">
+  <!-- ======================= 选择知识库（开屏后按需显示） ======================= -->
+  <div id="picker" class="login hidden">
     <div class="login__aside">
       <div class="login__corner" aria-hidden="true"></div>
       <div class="login__wordmark reveal">Kwey</div>
@@ -45,44 +46,21 @@
       </div>
     </div>
     <div class="login__main">
-      <form id="login-form" class="login__form">
-        <div id="login-tabs" class="login__tabs reveal reveal--d2" role="tablist">
-          <button type="button" data-tab="signin" class="login__tab login__tab--active" role="tab">登录</button>
-          <button type="button" data-tab="signup" class="login__tab" role="tab">注册</button>
-        </div>
-
-        <!-- 登录：打开已有知识库 -->
-        <div id="tab-signin" class="login__pane">
-          <h1 class="reveal reveal--d2">解锁你的知识库</h1>
-          <p class="login__lead reveal reveal--d3">选择本地文件夹，Kwey 会为其建立全文索引与知识图谱。</p>
-          <div class="login__field reveal reveal--d3">
-            <label for="login-vault-path">Vault 文件夹</label>
-            <div class="login__field-row">
-              <input id="login-vault-path" type="text" placeholder="选择文件夹，或输入绝对路径如 D:/notes" autocomplete="off" spellcheck="false"/>
-              <button id="login-pick" type="button" class="login__pick hidden">选择文件夹</button>
-            </div>
+      <div class="login__form">
+        <h1>选择你的知识库</h1>
+        <p class="login__lead">上次的知识库会自动恢复；也可以从最近列表选择，或注册一个新的根文件夹。</p>
+        <div id="picker-recent" class="picker__recent"></div>
+        <div class="login__field">
+          <label for="picker-path">知识库根文件夹</label>
+          <div class="login__field-row">
+            <input id="picker-path" type="text" placeholder="选择文件夹，或输入绝对路径如 D:/notes" autocomplete="off" spellcheck="false"/>
+            <button id="picker-pick" type="button" class="login__pick hidden">选择文件夹</button>
           </div>
-          <button id="login-submit" class="login__submit reveal reveal--d4" type="submit">进入知识库</button>
-          <p class="login__hint reveal reveal--d4"><kbd>Enter</kbd> 直接进入 · <button type="button" id="login-skip" class="login__skip">跳过开屏</button></p>
         </div>
-
-        <!-- 注册：创建新的知识库 -->
-        <div id="tab-signup" class="login__pane hidden">
-          <h1>注册你的知识库</h1>
-          <p class="login__lead">选择一个文件夹（可在对话框中新建），Kwey 将在其中建立 <code>.kwey</code> 索引与知识图谱。</p>
-          <div class="login__field">
-            <label for="signup-path">新 Vault 文件夹</label>
-            <div class="login__field-row">
-              <input id="signup-path" type="text" placeholder="选择文件夹，或输入绝对路径" autocomplete="off" spellcheck="false"/>
-              <button id="signup-pick" type="button" class="login__pick hidden">选择文件夹</button>
-            </div>
-          </div>
-          <button id="signup-submit" class="login__submit" type="submit">创建并进入</button>
-          <p class="login__hint">无需账号 · 数据完全保存在本地磁盘</p>
-        </div>
-
-        <p id="login-status" class="login__status" role="alert"></p>
-      </form>
+        <button id="picker-submit" class="login__submit" type="button">打开 / 注册知识库</button>
+        <p id="picker-status" class="login__status" role="alert"></p>
+        <p class="login__hint"><button type="button" id="picker-skip" class="login__skip">跳过，先进入空界面</button></p>
+      </div>
     </div>
   </div>
 
@@ -97,6 +75,7 @@
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2H3z"/><path d="M3 13h18l-2 7H5z"/></symbol>
     <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="12" cy="12" r="4.2"/><line x1="12" y1="12" x2="15" y2="8.6"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5"/></symbol>
     <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.6" cy="7.6" r="1.2"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
@@ -118,11 +97,18 @@
     <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
     <symbol id="i-duty" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-4.5"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></symbol>
   </svg>
 
   <!-- ======================= 标题栏 ======================= -->
   <header id="titlebar" class="titlebar">
-    <div class="titlebar__brand">Kwey <span id="vault-name" class="titlebar__vault"></span></div>
+    <div class="titlebar__brand">Kwey
+      <button id="vault-switch" class="titlebar__vault" type="button" title="切换知识库 / 返回上级文件夹">
+        <span id="vault-name"></span>
+        <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+      </button>
+    </div>
     <div class="titlebar__actions">
       <button id="btn-theme" class="btn btn--ghost" title="切换主题">
         <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg> 主题
@@ -139,6 +125,9 @@
     <nav id="ribbon" class="ribbon" aria-label="面板导航">
       <div class="ribbon__group">
         <button class="ribbon__btn" data-side="left" data-panel="files" data-tip="笔记" aria-label="笔记"><svg class="icon"><use href="#i-folder"/></svg></button>
+        <button class="ribbon__btn" data-side="left" data-panel="vaults" data-tip="知识库" aria-label="知识库">
+          <svg class="icon"><use href="#i-vault"/></svg>
+        </button>
         <button id="btn-capture" class="ribbon__btn" data-tip="捕获" aria-label="快速捕获（Ctrl+Shift+Space）"><svg class="icon"><use href="#i-plus"/></svg></button>
         <button id="btn-inbox" class="ribbon__btn" data-tip="收件箱" aria-label="AI 收件箱：批量整理捕获的内容"><svg class="icon"><use href="#i-folder-open"/></svg></button>
         <button id="btn-duty" class="ribbon__btn" data-tip="值班" aria-label="值班：职责 / 待审 / 运行记录"><svg class="icon"><use href="#i-duty"/></svg></button>
@@ -168,6 +157,7 @@
     <aside id="sidebar" class="sidebar">
       <div id="left-tabs" class="panel-tabs" role="tablist">
         <button data-panel="files" role="tab">文件</button>
+        <button data-panel="vaults" role="tab">知识库</button>
         <button data-panel="search" role="tab">搜索</button>
         <button data-panel="tags" role="tab">标签</button>
         <button data-panel="bookmarks" role="tab">书签</button>
@@ -191,6 +181,17 @@
             </span>
           </div>
           <div id="filetree" class="filetree" aria-label="文件树"></div>
+        </section>
+        <section id="panel-vaults" class="panel-view hidden" data-panel="vaults">
+          <div class="sidebar__header">
+            <span>知识库</span>
+            <span class="sidebar__header-actions">
+              <button id="btn-vault-register" class="btn btn--mini" type="button" title="注册新的知识库根文件夹">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 注册
+              </button>
+            </span>
+          </div>
+          <div id="vault-list" class="panel-list" aria-label="最近知识库"></div>
         </section>
         <section id="panel-search" class="panel-view hidden" data-panel="search">
           <div class="sidebar__header"><span>搜索</span></div>
@@ -319,6 +320,7 @@
           <span id="file-viewer-meta" class="file-viewer__meta"></span>
           <span class="file-viewer__actions">
             <button id="file-viewer-edit" class="btn btn--mini hidden" type="button" title="以纯文本方式编辑">编辑</button>
+            <button id="file-viewer-external" class="btn btn--mini btn--ghost" type="button" title="用系统默认应用打开（Word/WPS 等），保留完整排版">外部打开</button>
             <button id="file-viewer-reload" class="btn btn--mini btn--ghost" type="button" title="重新转换">刷新</button>
             <a id="file-viewer-raw" class="btn btn--mini btn--ghost" href="#" target="_blank" rel="noopener">新窗口</a>
             <a id="file-viewer-download" class="btn btn--mini" href="#" download>下载</a>

@@ -2,10 +2,13 @@
 
 import { api, reportError } from './api.js';
 import { emit } from './state.js';
-import { $, basename } from './utils.js';
+import { $, basename, toast } from './utils.js';
+import { openDocxEditor } from './docxedit.js';
+import { bindImageTools } from './imageedit.js';
 
 let currentPath = null;
 let currentReq = 0;
+let currentFormat = '';
 
 /** 可写回的纯文本格式：与服务端 PLAIN_TEXT_EXTS 保持一致。 */
 const PLAIN_EXTS = new Set(['txt', 'text', 'log', 'csv', 'tsv']);
@@ -44,8 +47,8 @@ function setMeta(text) {
   if (meta) meta.textContent = text || '';
 }
 
-/** 图片查看器：适应窗口 / 原始尺寸 / 缩放，并显示百分比。 */
-function renderImage(body, src, name, data) {
+/** 图片查看器：适应窗口 / 原始尺寸 / 缩放，并显示百分比；编辑与 OCR 由 imageedit 提供。 */
+function renderImage(body, src, name, data, path, onChanged) {
   const bar = document.createElement('div');
   bar.className = 'file-viewer__imagebar';
   const label = document.createElement('span');
@@ -113,6 +116,7 @@ function renderImage(body, src, name, data) {
   bar.appendChild(mkBtn('−', () => zoom(-0.25)));
   bar.appendChild(label);
   bar.appendChild(mkBtn('＋', () => zoom(0.25)));
+  bindImageTools({ bar, body, img, path, data, onChanged });
 
   img.addEventListener('load', () => {
     view.nw = img.naturalWidth || view.nw;
@@ -145,7 +149,22 @@ function reset() {
 export function initViewer() {
   $('#file-viewer-close')?.addEventListener('click', () => close(true));
   $('#file-viewer-edit')?.addEventListener('click', () => {
-    if (currentPath) emit('edit-plain', currentPath);
+    if (!currentPath) return;
+    if (currentFormat === 'docx') {
+      $('#file-viewer-edit')?.classList.add('hidden');
+      openDocxEditor(currentPath, $('#file-viewer-body'), {
+        onDone: () => open(currentPath, { refresh: true }).catch(reportError),
+      }).catch(reportError);
+    } else {
+      emit('edit-plain', currentPath);
+    }
+  });
+  $('#file-viewer-external')?.addEventListener('click', async () => {
+    if (!currentPath) return;
+    try {
+      await api.post('/api/system/open-external', { path: currentPath });
+      toast('已用系统默认应用打开；保存后点「刷新」查看最新内容', 'success');
+    } catch (err) { reportError(err); }
   });
   $('#file-viewer-reload')?.addEventListener('click', () => {
     if (currentPath) open(currentPath, { refresh: true }).catch(reportError);
@@ -208,6 +227,7 @@ export async function open(path, { refresh = false } = {}) {
     if (refresh) query.refresh = 1;
     const data = await api.get('/api/preview', query);
     if (req !== currentReq) return;
+    currentFormat = String(data.format || '').toLowerCase();
     body.innerHTML = '';
     const metaText = data.kind === 'image'
       ? imageMeta(data)
@@ -222,8 +242,12 @@ export async function open(path, { refresh = false } = {}) {
       if (data.index_status.detail) notice.title = data.index_status.detail;
       body.appendChild(notice);
     }
-    if (data.kind === 'html' && PLAIN_EXTS.has(String(data.format || '').toLowerCase())) {
-      $('#file-viewer-edit')?.classList.remove('hidden');
+    if (data.kind === 'html' && (PLAIN_EXTS.has(currentFormat) || currentFormat === 'docx')) {
+      const editBtn = $('#file-viewer-edit');
+      if (editBtn) {
+        editBtn.classList.remove('hidden');
+        editBtn.title = currentFormat === 'docx' ? '应用内富文本编辑（基础格式，自动备份）' : '以纯文本方式编辑';
+      }
     }
 
     if (data.kind === 'html') {
@@ -232,7 +256,8 @@ export async function open(path, { refresh = false } = {}) {
       holder.innerHTML = data.html;
       body.appendChild(holder);
     } else if (data.kind === 'image') {
-      renderImage(body, data.url || url, name, data);
+      const src = (data.url || url) + (refresh ? `&v=${Date.now()}` : '');
+      renderImage(body, src, name, data, path, () => open(path, { refresh: true }).catch(reportError));
     } else if (data.kind === 'pdf') {
       const frame = document.createElement('iframe');
       frame.className = 'file-viewer__pdf';

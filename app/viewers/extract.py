@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from pathlib import Path
 from typing import Iterable, List, Tuple
+
+logger = logging.getLogger("kwey.viewers")
 
 MAX_TEXT_CHARS = 2_000_000
 MAX_TABLE_ROWS = 5000
@@ -176,6 +179,8 @@ def extract_text(abs_path: Path, cache_dir=None) -> str:
         if ext == ".pdf":
             return extract_pdf_text(abs_path)
     except Exception:  # noqa: BLE001 - 坏文件不该影响索引/预览整体流程
+        # 失败原因落日志（含堆栈），索引侧仍按 empty 降级，但排障不再无迹可寻
+        logger.warning("文本抽取失败: %s", abs_path, exc_info=True)
         return ""
     return ""
 
