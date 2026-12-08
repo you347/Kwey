@@ -136,6 +136,7 @@ class RenderRequest(BaseModel):
 
 class SettingsUpdateRequest(BaseModel):
     theme: Optional[str] = None
+    skin: Optional[str] = None
     attachment_dir: Optional[str] = None
     editor_mode: Optional[str] = None
     autosave_delay_ms: Optional[int] = None

@@ -117,6 +117,11 @@ const HANDLERS = {
     if (saved) emit('theme-changed', value);
   },
 
+  'skin.change': async (value) => {
+    const saved = await saveSettings({ skin: value });
+    if (saved) emit('skin-changed', value);
+  },
+
   'autosave.change': async (value) => {
     const ms = Number(value);
     const saved = await saveSettings({ autosave_delay_ms: ms });

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-skin="ink">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -12,10 +12,13 @@
   <link rel="stylesheet" href="/static/css/shell.css"/>
   <link rel="stylesheet" href="/static/css/editor.css"/>
   <link rel="stylesheet" href="/static/css/viewer.css"/>
+  <link rel="stylesheet" href="/static/css/rightbar.css"/>
+  <link rel="stylesheet" href="/static/css/overlays.css"/>
   <link rel="stylesheet" href="/static/css/splash.css"/>
   <link rel="stylesheet" href="/static/css/slides.css?v=1"/>
   <link rel="stylesheet" href="/static/css/settings-ui.css"/>
   <link rel="stylesheet" href="/static/css/editorial.css?v=1"/>
+  <link rel="stylesheet" href="/static/css/leibox.css"/>
 </head>
 <body>
   <!-- ======================= 开屏：拉链解锁 ======================= -->
@@ -110,6 +113,9 @@
       </button>
     </div>
     <div class="titlebar__actions">
+      <button id="btn-skin" class="btn btn--ghost" title="切换皮肤：纸墨 / 石墨 / 极光">
+        <svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg> <span class="btn__label">纸墨</span>
+      </button>
       <button id="btn-theme" class="btn btn--ghost" title="切换主题">
         <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg> 主题
       </button>

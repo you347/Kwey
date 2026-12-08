@@ -8,8 +8,8 @@ html, body {
 }
 
 body {
-  /* 与设置页同一字体栈：本地优先，不加载 webfont */
-  font-family: "Segoe UI Variable Text", "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  /* 字体栈由 themes.css 的 --font-sans 提供（皮肤可覆盖）；本地优先，不加载 webfont */
+  font-family: var(--font-sans);
   font-size: var(--fs-sm);
   color: var(--text);
   background: var(--bg);
@@ -109,7 +109,7 @@ input:focus, select:focus, textarea:focus {
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(6, 8, 8, 0.55);
+  background: var(--scrim);
   backdrop-filter: blur(4px) saturate(0.95);
   -webkit-backdrop-filter: blur(4px) saturate(0.95);
   display: flex;
@@ -294,7 +294,7 @@ input:focus, select:focus, textarea:focus {
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(6, 8, 8, 0.55);
+  background: var(--scrim);
   backdrop-filter: blur(4px) saturate(0.95);
   -webkit-backdrop-filter: blur(4px) saturate(0.95);
   display: flex;

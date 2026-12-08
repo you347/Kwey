@@ -82,6 +82,7 @@ async function bootstrap() {
   switcher.initSwitcher();
 
   on('theme-changed', (theme) => applyTheme(theme));
+  on('skin-changed', (skin) => applySkin(skin));
   on('fonts-changed', (fonts) => applyFonts(fonts));
   on('tag-filter', (tag) => {
     shell.activatePanel('left', 'tags');
@@ -99,6 +100,7 @@ async function bootstrap() {
     if (health.vault) {
       state.settings = await api.get('/api/settings');
       applyTheme(state.settings.theme || 'dark');
+      applySkin(state.settings.skin || 'ink');
       applyFonts(state.settings.fonts);
       state.editorMode = state.settings.editor_mode || 'split';
       await startVaultUI();
@@ -644,6 +646,30 @@ function applyTheme(theme) {
   if (use) use.setAttribute('href', theme === 'dark' ? '#i-sun' : '#i-moon');
 }
 
+const SKINS = ['ink', 'slate', 'aurora'];
+const SKIN_LABELS = { ink: '纸墨', slate: '石墨', aurora: '极光' };
+
+/** 皮肤与明暗正交：skin 决定气质（字体/圆角/色板），theme 决定明暗。 */
+function applySkin(skin) {
+  const next = SKINS.includes(skin) ? skin : 'ink';
+  document.documentElement.dataset.skin = next;
+  const label = document.querySelector('#btn-skin .btn__label');
+  if (label) label.textContent = SKIN_LABELS[next];
+  if (editor.isReady()) editor.refreshLayout();
+}
+
+async function setSkin(skin) {
+  const next = SKINS.includes(skin) ? skin : 'ink';
+  applySkin(next);
+  await settings.saveSettings({ skin: next });
+  toast(`皮肤：${SKIN_LABELS[next]}`, 'success', 1500);
+}
+
+async function cycleSkin() {
+  const cur = document.documentElement.dataset.skin || 'ink';
+  await setSkin(SKINS[(SKINS.indexOf(cur) + 1) % SKINS.length]);
+}
+
 async function toggleTheme() {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   applyTheme(next);
@@ -731,6 +757,10 @@ function registerCommands() {
   palette.registerCommand({ id: 'new-note', title: '新建笔记', hotkey: 'Ctrl+N', run: () => newNotePrompt('') });
   palette.registerCommand({ id: 'new-dir', title: '新建目录', run: newDirPrompt });
   palette.registerCommand({ id: 'theme', title: '切换亮色/暗色主题', run: toggleTheme });
+  palette.registerCommand({ id: 'skin-cycle', title: '切换皮肤（纸墨 / 石墨 / 极光）', run: () => { cycleSkin().catch(reportError); } });
+  for (const skin of SKINS) {
+    palette.registerCommand({ id: `skin-${skin}`, title: `皮肤：${SKIN_LABELS[skin]}`, run: () => { setSkin(skin).catch(reportError); } });
+  }
   palette.registerCommand({ id: 'mode-source', title: '编辑模式：源码', run: () => setEditorMode('source') });
   palette.registerCommand({ id: 'mode-split', title: '编辑模式：分屏（源码+预览）', run: () => setEditorMode('split') });
   palette.registerCommand({ id: 'mode-preview', title: '编辑模式：预览', run: () => setEditorMode('preview') });
@@ -793,6 +823,7 @@ async function newDirPrompt() {
 /* ------------------------------------------------------------------ 静态按钮/状态栏 */
 function bindStaticButtons() {
   $('#btn-theme').addEventListener('click', toggleTheme);
+  $('#btn-skin').addEventListener('click', () => { cycleSkin().catch(reportError); });
   $('#mode-switch').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-mode]');
     if (btn) setEditorMode(btn.dataset.mode);

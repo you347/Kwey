@@ -1,37 +1,57 @@
-/* ============ Kwey 布局：三栏 + 标签栏 + 状态栏 ============ */
+/* ============ Kwey 布局：ribbon + 三栏 grid + 标签栏 + 状态栏 ============
+   骨架用 grid：列宽由 --sidebar-width / --rightbar-width 驱动（shell.js 拖拽写入
+   <html> 内联变量），折叠态由 :has() 把对应列收成 0，resizer 列始终保留以便拖回。
+   视觉一律走 themes.css 的 token；本文件只管「谁在哪、多宽、多高」。 */
 
 .titlebar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   height: calc(var(--font-ui) + 27px);
-  padding: 0 14px;
+  padding: 0 var(--sp-4);
   background: var(--bg-alt);
   border-bottom: 1px solid var(--border);
   flex: none;
+  position: relative;
+  z-index: 20;
 }
 .titlebar__brand { font-weight: 500; font-size: var(--fs-md); letter-spacing: -0.01em; }
-.titlebar__vault { font-weight: 400; font-size: var(--fs-xs); color: var(--text-dim); margin-left: 8px; }
-.titlebar__actions { display: flex; gap: 6px; }
+.titlebar__vault { font-weight: 400; font-size: var(--fs-xs); color: var(--text-dim); margin-left: var(--sp-3); }
+.titlebar__actions { display: flex; align-items: center; gap: var(--sp-2); }
 
+/* ---------------- 主区：ribbon | 左栏 | resizer | 中央 | resizer | 右栏 ---------------- */
 .layout {
   flex: 1;
-  display: flex;
   min-height: 0;
+  display: grid;
+  grid-template-columns:
+    auto
+    var(--sidebar-width, 240px)
+    var(--resizer-w, 5px)
+    minmax(0, 1fr)
+    var(--resizer-w, 5px)
+    var(--rightbar-width, 260px);
+  grid-template-rows: minmax(0, 1fr);
 }
+.layout > * { min-width: 0; min-height: 0; }
+
+/* 折叠：列宽收 0，元素不再占位（resizer 保留，可直接拖回） */
+.layout:has(> .sidebar.collapsed) { --sidebar-width: 0px; }
+.layout:has(> .rightbar.collapsed) { --rightbar-width: 0px; }
 
 /* ---------------- 左侧边栏 ---------------- */
 .sidebar {
-  width: var(--sidebar-width, 240px);
-  flex: none;
   background: var(--bg-alt);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: width 0.15s ease, margin 0.15s ease;
 }
-.sidebar.collapsed { width: 0; border-right: none; }
+.sidebar.collapsed {
+  width: 0;
+  border-right: none;
+  visibility: hidden;
+}
 /* 左侧栏独立字号：--font-sidebar 由设置页写入，派生本栏内的字号阶梯 */
 .sidebar {
   --fs-xs: calc(var(--font-sidebar) - 1px);
@@ -53,7 +73,7 @@
   letter-spacing: 0.06em;
   flex: none;
 }
-.sidebar__header-actions { display: flex; gap: 4px; }
+.sidebar__header-actions { display: flex; gap: var(--sp-1); }
 
 .collapse-btn {
   flex: none;
@@ -68,7 +88,6 @@
 
 /* ---------------- 中央区 ---------------- */
 .center {
-  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -78,8 +97,9 @@
 .tabbar {
   display: flex;
   align-items: center;
+  gap: var(--sp-2);
   height: calc(var(--font-ui) + 27px);
-  padding: 0 6px;
+  padding: 0 var(--sp-2);
   background: var(--bg-alt);
   border-bottom: 1px solid var(--border);
   flex: none;
@@ -91,11 +111,13 @@
   flex: 1;
   overflow-x: auto;
   min-width: 0;
+  scrollbar-width: none;
 }
+.tabbar__tabs::-webkit-scrollbar { height: 0; }
 .tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   padding: 0 11px;
   height: calc(var(--font-ui) + 17px);
   border: 0;
@@ -105,7 +127,7 @@
   font-size: var(--fs-sm);
   color: var(--text-dim);
   max-width: 200px;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--dur-2) ease, color var(--dur-2) ease;
 }
 .tab:hover { color: var(--text); background: var(--bg-hover); }
 .tab--active {
@@ -123,7 +145,7 @@
   padding: 0 3px;
   min-height: 18px;
   opacity: 0;
-  transition: opacity 0.12s ease, background-color 0.12s ease;
+  transition: opacity var(--dur-1) ease, background-color var(--dur-1) ease;
 }
 .tab:hover .tab__close,
 .tab--active .tab__close,
@@ -140,8 +162,6 @@
 
 /* ---------------- 右侧面板 ---------------- */
 .rightbar {
-  width: var(--rightbar-width, 260px);
-  flex: none;
   background: var(--bg-alt);
   border-left: 1px solid var(--border);
   display: flex;
@@ -156,7 +176,7 @@
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 0 12px;
+  padding: 0 var(--sp-4);
   font-size: var(--fs-xs);
   color: var(--text-dim);
   background: var(--bg-alt);
@@ -195,9 +215,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-4);
   text-align: center;
-  padding: 24px;
+  padding: var(--sp-6);
   max-width: 480px;
   width: 100%;
 }
@@ -213,8 +233,8 @@
 }
 .empty-state__inner h2 { font-size: var(--fs-lg); font-weight: 600; }
 .empty-state__hint { color: var(--text-secondary); font-size: var(--fs-sm); }
-.empty-state__actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.empty-state__recent { width: 100%; display: flex; flex-direction: column; gap: 2px; margin-top: 6px; text-align: left; }
+.empty-state__actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; justify-content: center; }
+.empty-state__recent { width: 100%; display: flex; flex-direction: column; gap: 2px; margin-top: var(--sp-2); text-align: left; }
 .empty-state__recent-title {
   font-size: var(--fs-xs);
   color: var(--text-dim);
@@ -226,11 +246,11 @@
 .empty-state__recent-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-3);
   padding: 6px 8px;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-1) ease;
 }
 .empty-state__recent-item:hover { background: var(--bg-hover); }
 .empty-state__recent-item .icon {
@@ -265,7 +285,7 @@
 .empty-state__tips kbd { margin: 0 1px; }
 
 /* ---------------- 知识脉冲（空态驾驶舱） ---------------- */
-.pulse { width: 100%; display: flex; flex-direction: column; gap: 8px; margin-top: 4px; text-align: left; }
+.pulse { width: 100%; display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-1); text-align: left; }
 .pulse__head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 2px; }
 .pulse__head-title {
   font-size: var(--fs-xs);
@@ -275,7 +295,7 @@
   letter-spacing: 0.4px;
 }
 .pulse__head-count { font-size: var(--fs-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.pulse__tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pulse__tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-3); }
 .pulse-tile {
   display: flex;
   flex-direction: column;
@@ -286,7 +306,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+  transition: border-color var(--dur-2) ease, background-color var(--dur-2) ease, transform var(--dur-2) ease;
 }
 .pulse-tile:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
 .pulse-tile__num {
@@ -314,14 +334,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-3);
   padding: 8px 10px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
   font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
-.pulse__agent { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border-faint); padding-top: 6px; }
+.pulse__agent { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border-faint); padding-top: var(--sp-2); }
 .pulse__agent-title {
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -333,12 +353,12 @@
 .pulse__agent-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: background-color var(--dur-1) ease;
 }
 .pulse__agent-item:hover { background: var(--bg-hover); }
 .pulse__agent-name {

@@ -1,0 +1,4 @@
+/* ============ LeiBox 组件适配层 ============
+   LeiBox 组件源码放在 static/js/leibox/<slug>/，由 static/js/leibox/index.js 按需挂载。
+   本文件只放「组件与 Kwey 主题对齐」所需的覆盖样式（变量桥接、作用域限制）。
+   约束：所有覆盖必须限定在 .lbx-* 作用域内，禁止影响 Kwey 自身组件。 */

@@ -17,6 +17,7 @@ class AppSettings:
 
     DEFAULTS: Dict[str, Any] = {
         "theme": "dark",               # light | dark（P0-13；默认深色仪器面板）
+        "skin": "ink",                 # ink | slate | aurora（视觉皮肤，与 theme 正交）
         "attachment_dir": "attachments",  # 附件目录（vault 相对，P0-12）
         "editor_mode": "split",        # source | preview | split（P0-2）
         "watch_debounce_ms": 300,      # watchfiles 防抖（风险点①）

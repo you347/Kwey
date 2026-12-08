@@ -20,6 +20,7 @@ from app.paths import is_ignored, normalize_rel, validate_relative
 router = APIRouter(prefix="/api", tags=["system"])
 
 THEMES = {"light", "dark"}
+SKINS = {"ink", "slate", "aurora"}
 EDITOR_MODES = {"source", "preview", "split"}
 
 
@@ -132,6 +133,8 @@ async def put_settings(req: SettingsUpdateRequest):
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
     if "theme" in updates and updates["theme"] not in THEMES:
         raise HTTPException(status_code=400, detail="theme 仅支持 light/dark")
+    if "skin" in updates and updates["skin"] not in SKINS:
+        raise HTTPException(status_code=400, detail="skin 仅支持 ink/slate/aurora")
     if "editor_mode" in updates and updates["editor_mode"] not in EDITOR_MODES:
         raise HTTPException(status_code=400, detail="editor_mode 仅支持 source/preview/split")
     if "attachment_dir" in updates:

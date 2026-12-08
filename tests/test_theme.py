@@ -159,6 +159,42 @@ class TestGeneratePrompt:
         assert res.status_code == 400 and "描述" in res.json()["message"]
 
 
+class TestSkinSettings:
+    """皮肤与明暗正交：skin 只接受 ink/slate/aurora，非法值必须 400 且不落盘。"""
+
+    def test_default_skin_is_ink(self, client):
+        data = client.get("/api/settings").json()["data"]
+        assert data["skin"] == "ink"
+        assert data["theme"] == "dark"
+
+    def test_skin_roundtrip(self, client):
+        for skin in ("slate", "aurora", "ink"):
+            res = client.put("/api/settings", json={"skin": skin})
+            assert res.status_code == 200
+            assert res.json()["data"]["skin"] == skin
+            assert client.get("/api/settings").json()["data"]["skin"] == skin
+
+    def test_invalid_skin_rejected(self, client):
+        res = client.put("/api/settings", json={"skin": "neon"})
+        assert res.status_code == 400
+        assert "skin" in res.json()["message"]
+        assert client.get("/api/settings").json()["data"]["skin"] == "ink"
+
+    def test_theme_still_validated(self, client):
+        assert client.put("/api/settings", json={"theme": "sepia"}).status_code == 400
+
+    def test_skin_tokens_are_complete(self):
+        """三套皮肤 × 明暗必须各自给出完整色板，否则新皮肤会静默回退到纸墨。"""
+        css = (
+            Path(__file__).resolve().parent.parent / "static" / "css" / "themes.css"
+        ).read_text(encoding="utf-8")
+        for skin in ("ink", "slate", "aurora"):
+            for mode in ("dark", "light"):
+                assert f'html[data-theme="{mode}"][data-skin="{skin}"]' in css
+        for token in ("--bg-elevated", "--glass-bg", "--glass-border", "--scrim", "--gradient-accent"):
+            assert token in css
+
+
 class TestKnownSelectors:
     """类名清单接口：给前端做「选择器不存在」体检，防止臆造类名静默失效。"""
 

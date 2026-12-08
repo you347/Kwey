@@ -33,6 +33,11 @@ export const GROUPS = [
             options: [['light', '亮色'], ['dark', '暗色']],
           },
           {
+            type: 'select', id: 'settings-skin', label: '皮肤',
+            setting: 'skin', fallback: 'ink', action: 'skin.change',
+            options: [['ink', '纸墨 Editorial Ink'], ['slate', '石墨 Slate'], ['aurora', '极光 Aurora']],
+          },
+          {
             type: 'slider', id: 'settings-autosave', label: '自动保存延迟',
             setting: 'autosave_delay_ms', fallback: 800, action: 'autosave.change',
             min: 300, max: 2400, step: 100, unit: 'ms', valueId: 'settings-autosave-value',
