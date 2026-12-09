@@ -433,3 +433,245 @@ function escapeText(text) {
   div.textContent = String(text == null ? '' : text);
   return div.innerHTML;
 }
+
+/* ------------------------------------------------------------------ 中央区 LeiBox 增强
+ * 只在欢迎屏 / 空态真正可见时动态 import 组件；任何一步失败都静默降级为原生样式。
+ * 组件只做视觉增强：空态 CTA 的点击与 aria 仍由原按钮 #btn-empty-new 承载。 */
+
+const LBX_BRAND_CSS = `
+  .motion-body { min-height: 0 !important; height: auto !important; background: transparent !important; }
+  .motion-frame { height: auto !important; min-height: 0 !important; }
+  .library-demo, .library-visual { background: transparent !important; }
+  .library-demo { min-height: 0 !important; height: auto !important; display: block !important; }
+  .library-visual { overflow: visible !important; min-height: 0 !important; height: auto !important; }
+  .library-visual > div {
+    width: auto !important; padding: 0 !important; gap: 0 !important;
+    background: transparent !important; border-radius: 0 !important;
+  }
+  .library-visual > div > div:first-child { display: none !important; }
+  .library-visual > div > div:nth-child(2) { display: none !important; }
+  .library-visual > div > div:nth-child(3) {
+    justify-content: center !important; min-height: 0 !important; padding-top: 0 !important; gap: 0 !important;
+  }
+  .library-visual > div > div:nth-child(3) > div:first-child { display: none !important; }
+  .library-visual > div > div:nth-child(3) > .metal-fx-root { transform: scale(1.22); }
+  .library-controls { display: none !important; }
+  .metal-fx-root, .metal-fx-root button { pointer-events: none !important; }
+`;
+
+const LBX_TACTILE_CSS = `
+  .motion-body { min-height: 0 !important; height: auto !important; background: transparent !important; }
+  .tactile-button { pointer-events: auto !important; }
+  .tactile-button:focus-visible { outline: none !important; }
+`;
+
+let lbxBrand = null;
+let lbxBrandTheme = '';
+let lbxBrandBusy = false;
+let lbxTactile = null;
+let lbxTactileBusy = false;
+let lbxTactileWired = false;
+let lbxSurfacesWatched = false;
+
+/** 元素是否真实可见（.hidden => display:none => offsetParent 为 null）。 */
+function surfaceVisible(el) {
+  return !!el && !el.classList.contains('hidden') && el.offsetParent !== null;
+}
+
+function currentTheme() {
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
+
+/** 欢迎屏标题区：液态金属徽记；失败时不插入任何占位，保留原文字标题。 */
+async function mountWelcomeBrand() {
+  const screen = document.getElementById('welcome-screen');
+  if (!screen || lbxBrand || lbxBrandBusy || !surfaceVisible(screen)) return;
+  const heading = screen.querySelector('.welcome-screen__inner h2');
+  if (!heading) return;
+  let host = screen.querySelector('.welcome-brand');
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'welcome-brand';
+    host.setAttribute('aria-hidden', 'true');
+    heading.parentElement.insertBefore(host, heading);
+  }
+  lbxBrandBusy = true;
+  try {
+    const { mountLiquidMetal } = await import('./leibox/index.js');
+    if (lbxBrand || !surfaceVisible(screen)) return;
+    const theme = currentTheme();
+    const handle = await mountLiquidMetal(host, {
+      preset: 'silver',
+      variant: 'circle',
+      showControls: false,
+      theme,
+      locale: 'zh',
+    });
+    if (!handle) { host.remove(); return; }
+    if (handle.root) {
+      const style = document.createElement('style');
+      style.textContent = LBX_BRAND_CSS;
+      handle.root.appendChild(style);
+    }
+    if (handle.element) handle.element.style.setProperty('height', 'auto', 'important');
+    lbxBrand = handle;
+    lbxBrandTheme = theme;
+    screen.classList.add('welcome-screen--lbx');
+  } catch {
+    host.remove();
+  } finally {
+    lbxBrandBusy = false;
+  }
+}
+
+function unmountWelcomeBrand() {
+  if (lbxBrand) {
+    const handle = lbxBrand;
+    import('./leibox/index.js').then(({ destroyLeibox }) => destroyLeibox(handle)).catch(() => {});
+    lbxBrand = null;
+  }
+  lbxBrandTheme = '';
+  document.querySelector('.welcome-brand')?.replaceChildren();
+  document.getElementById('welcome-screen')?.classList.remove('welcome-screen--lbx');
+}
+
+/** 空态主 CTA：立体按压按钮接管视觉，原按钮保留语义并代理点击。 */
+async function mountEmptyCta() {
+  const empty = document.getElementById('empty-state');
+  const native = document.getElementById('btn-empty-new');
+  if (!empty || !native || lbxTactile || lbxTactileBusy || !surfaceVisible(empty)) return;
+
+  let wrap = native.parentElement;
+  if (!wrap || !wrap.classList.contains('empty-cta')) {
+    wrap = document.createElement('span');
+    wrap.className = 'empty-cta';
+    native.parentElement.insertBefore(wrap, native);
+    wrap.appendChild(native);
+  }
+  native.classList.add('empty-cta__native');
+
+  const deco = document.createElement('span');
+  deco.className = 'empty-cta__deco';
+  deco.setAttribute('aria-hidden', 'true');
+  wrap.insertBefore(deco, native);
+
+  let handle = null;
+  lbxTactileBusy = true;
+  try {
+    const { mountTactileButton } = await import('./leibox/index.js');
+    if (lbxTactile || !surfaceVisible(empty)) { deco.remove(); return; }
+    handle = await mountTactileButton(deco);
+    if (!handle) { deco.remove(); native.classList.remove('empty-cta__native'); return; }
+
+    if (handle.root) {
+      const style = document.createElement('style');
+      style.textContent = LBX_TACTILE_CSS;
+      handle.root.appendChild(style);
+    }
+    if (handle.element) handle.element.style.setProperty('height', 'auto', 'important');
+
+    const btn = handle.root && handle.root.querySelector('.tactile-button');
+    if (!btn) throw new Error('tactile button missing');
+    const label = btn.querySelector('.button-inner > span');
+    if (label) label.textContent = '新建笔记';
+    btn.setAttribute('aria-hidden', 'true');
+    btn.setAttribute('tabindex', '-1');
+    btn.style.setProperty('--button-padding-x', '1.15em');
+    btn.style.setProperty('--button-padding-y', '0.46em');
+    btn.style.setProperty('--button-surface-start', 'var(--accent-hover)');
+    btn.style.setProperty('--button-surface-end', 'var(--accent)');
+    btn.style.setProperty('--button-text-start', 'var(--accent-text)');
+    btn.style.setProperty('--button-text-end', 'var(--accent-text)');
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      native.click();
+    });
+
+    // 等两帧让组件完成 ResizeObserver 布局，再对齐到原按钮的布局位置。
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!surfaceVisible(empty)) throw new Error('empty state hidden');
+    const btnRect = btn.getBoundingClientRect();
+    const decoRect = deco.getBoundingClientRect();
+    if (btnRect.width < 8 || btnRect.height < 8) throw new Error('tactile not measured');
+
+    wrap.style.width = `${Math.round(btnRect.width)}px`;
+    wrap.style.height = `${Math.round(btnRect.height)}px`;
+    deco.style.left = `${Math.round(decoRect.left - btnRect.left)}px`;
+    deco.style.top = `${Math.round(decoRect.top - btnRect.top)}px`;
+    wrap.classList.add('empty-cta--rich');
+    lbxTactile = handle;
+    wireTactileOnce();
+  } catch {
+    if (handle) {
+      import('./leibox/index.js').then(({ destroyLeibox }) => destroyLeibox(handle)).catch(() => {});
+    }
+    deco.remove();
+    wrap.classList.remove('empty-cta--rich');
+    wrap.style.width = '';
+    wrap.style.height = '';
+    native.classList.remove('empty-cta__native');
+  } finally {
+    lbxTactileBusy = false;
+  }
+}
+
+function unwireTactile() {
+  if (!lbxTactile) return;
+  const handle = lbxTactile;
+  lbxTactile = null;
+  import('./leibox/index.js').then(({ destroyLeibox }) => destroyLeibox(handle)).catch(() => {});
+  const wrap = document.querySelector('.empty-cta');
+  if (wrap) {
+    wrap.classList.remove('empty-cta--rich');
+    wrap.style.width = '';
+    wrap.style.height = '';
+    wrap.querySelector('.empty-cta__deco')?.remove();
+    wrap.querySelector('#btn-empty-new')?.classList.remove('empty-cta__native');
+  }
+}
+
+/** 注册一次窗口尺寸监听：组件按像素对齐，窗口变化后重新贴合原按钮。 */
+function wireTactileOnce() {
+  if (lbxTactileWired) return;
+  lbxTactileWired = true;
+  window.addEventListener('resize', () => {
+    if (!lbxTactile) return;
+    unwireTactile();
+    mountEmptyCta();
+  });
+}
+
+function syncCentralSurfaces() {
+  const welcome = document.getElementById('welcome-screen');
+  const empty = document.getElementById('empty-state');
+  if (surfaceVisible(welcome)) mountWelcomeBrand();
+  else if (lbxBrand) unmountWelcomeBrand();
+  if (surfaceVisible(empty)) mountEmptyCta();
+  else if (lbxTactile) unwireTactile();
+}
+
+/** 主题变化时同步 WebGL 组件的 theme 参数（destroy + 重新 mount）。 */
+function watchBrandTheme() {
+  const rootEl = document.documentElement;
+  new MutationObserver(() => {
+    if (!lbxBrand) return;
+    if (currentTheme() === lbxBrandTheme) return;
+    unmountWelcomeBrand();
+    mountWelcomeBrand();
+  }).observe(rootEl, { attributes: true, attributeFilter: ['data-theme'] });
+}
+
+function initCentralLeibox() {
+  if (lbxSurfacesWatched) return;
+  lbxSurfacesWatched = true;
+  const targets = [document.getElementById('welcome-screen'), document.getElementById('empty-state')];
+  const observer = new MutationObserver(syncCentralSurfaces);
+  for (const el of targets) {
+    if (el) observer.observe(el, { attributes: true, attributeFilter: ['class'] });
+  }
+  watchBrandTheme();
+  // 不在启动路径上加载组件：等首屏 vault 探测/标签恢复稳定后再判断一次。
+  window.setTimeout(syncCentralSurfaces, 1200);
+}
+
+initCentralLeibox();

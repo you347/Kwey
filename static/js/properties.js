@@ -62,13 +62,23 @@ export function renderProperties(fm, onSave) {
   };
   buildRows(fm);
 
-  // 折叠开关
+  // 折叠开关（键盘可达：Enter / Space 切换，aria-expanded 同步）
   const toggle = box.querySelector('#props-toggle');
   const body = box.querySelector('#props-body');
-  toggle.addEventListener('click', () => {
-    visible = !visible;
+  toggle.setAttribute('role', 'button');
+  toggle.setAttribute('tabindex', '0');
+  const setOpen = (open) => {
+    visible = open;
     body.classList.toggle('hidden', !visible);
     toggle.textContent = `${visible ? '▾' : '▸'} 属性 (${entries.length})`;
+    toggle.setAttribute('aria-expanded', String(visible));
+  };
+  setOpen(visible);
+  toggle.addEventListener('click', () => setOpen(!visible));
+  toggle.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    setOpen(!visible);
   });
 
   box.querySelector('#props-add').addEventListener('click', async () => {

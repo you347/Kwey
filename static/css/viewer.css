@@ -1,30 +1,37 @@
-/* 只读预览查看器：占据编辑区，不进入编辑态。 */
+/* 只读预览查看器：占据编辑区，不进入编辑态。
+   视觉遵循「纸面承托」：工具栏为玻璃信笺条，正文为一张有阴影的纸。
+   全部颜色 / 圆角 / 阴影 / 时长走 themes.css 的 token。 */
 
 .file-viewer {
   display: flex;
   flex-direction: column;
   min-height: 0;
   flex: 1;
-  background: var(--bg);
+  background: transparent;
 }
 
-.file-viewer.hidden {
-  display: none;
-}
+.file-viewer.hidden { display: none; }
 
+/* ---------------- 顶部工具栏 ---------------- */
 .file-viewer__bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
+  gap: var(--sp-3);
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--border-faint);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.05);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.05);
   flex: 0 0 auto;
 }
 
 .file-viewer__name {
-  font-size: var(--fs-md);
+  max-width: min(46vw, 520px);
+  padding-right: 2px;
+  font-family: var(--font-display);
+  font-size: calc(var(--fs-md) + 1px);
   font-weight: 600;
+  letter-spacing: -0.012em;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -32,9 +39,11 @@
 }
 
 .file-viewer__meta {
-  font-size: var(--fs-xs);
-  color: var(--text-dim);
   flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.015em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -43,83 +52,128 @@
 .file-viewer__actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-1);
   flex: 0 0 auto;
 }
 
-.file-viewer__actions a.btn {
-  text-decoration: none;
+.file-viewer__actions .btn {
+  border-radius: 999px;
+  min-height: calc(var(--font-ui) + 10px);
+  padding: 1px 10px;
 }
 
+.file-viewer__actions .btn--ghost { color: var(--text-secondary); }
+.file-viewer__actions a.btn { text-decoration: none; }
+
+/* ---------------- 内容容器 ---------------- */
 .file-viewer__body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 20px 28px 48px;
+  padding: 24px 30px 56px;
+  scroll-padding-top: 24px;
 }
 
 .file-viewer__hint {
+  padding: 10px 2px;
   color: var(--text-dim);
   font-size: var(--fs-sm);
-  padding: 8px 0;
+  text-align: center;
 }
 
-.file-viewer__hint--error {
-  color: var(--broken);
-}
+.file-viewer__hint--error { color: var(--broken); }
 
 /* 附件未被完整索引时的可见提示（不阻断预览/下载） */
 .file-viewer__notice {
-  margin: 0 0 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-strong);
+  max-width: 940px;
+  margin: 0 auto 16px;
+  padding: 9px 14px;
+  border: 1px solid var(--border-faint);
   border-left: 3px solid var(--accent);
-  border-radius: 4px;
-  background: var(--bg-panel);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in srgb, var(--accent-faint) 40%, transparent);
   color: var(--text-secondary);
   font-size: var(--fs-sm);
+  line-height: 1.65;
 }
 
+/* 转换出的文档：一张纸 */
+.file-viewer__doc {
+  max-width: 940px;
+  margin: 0 auto;
+  padding: 40px 48px 56px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--paper-shadow);
+  color: var(--text);
+  font-size: var(--font-editor);
+  line-height: 1.8;
+  word-break: break-word;
+}
+
+.file-viewer__doc > :first-child { margin-top: 0; }
+
+/* ---------------- 图片查看器 ---------------- */
 .file-viewer__image {
   display: block;
   margin: 0 auto;
+  border-radius: var(--radius-sm);
 }
+
 .file-viewer__image.is-fit {
   max-width: 100%;
-  max-height: calc(100vh - 230px);
+  max-height: calc(100vh - 240px);
   width: auto;
   height: auto;
   object-fit: contain;
 }
+
 .file-viewer__image.is-free {
   max-width: none;
   max-height: none;
 }
+
 .file-viewer__imagebar {
   position: sticky;
   top: 0;
-  z-index: 1;
-  display: flex;
+  z-index: 2;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-  padding: 4px 0;
-  background: var(--bg);
+  gap: var(--sp-1);
+  margin: 0 auto 14px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-faint);
+  border-radius: 999px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-soft);
 }
+
+.file-viewer__body > .file-viewer__imagebar { display: flex; width: fit-content; }
+.file-viewer__imagebar .btn { border-radius: 999px; border-color: transparent; }
+
 .file-viewer__zoom {
-  min-width: 46px;
+  min-width: 48px;
+  padding: 0 4px;
   text-align: center;
-  color: var(--text-dim);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
 .file-viewer__pdf {
+  display: block;
+  margin: 0 auto;
   width: 100%;
-  height: calc(100vh - 150px);
+  max-width: 1100px;
+  height: calc(100vh - 180px);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: #fff;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--paper-shadow);
 }
 
 /* ---- 纯文本编辑态：无预览/属性语义，隐藏模式切换与双屏 ---- */
@@ -128,13 +182,13 @@
   display: none;
 }
 
-/* ---- 转换出的文档片段 ---- */
+/* ---- 转换出的文档片段（docx / pdf / html） ---- */
 .kwey-doc {
   max-width: 900px;
   margin: 0 auto;
   color: var(--text);
   font-size: var(--font-editor);
-  line-height: 1.7;
+  line-height: 1.78;
   word-break: break-word;
 }
 
@@ -142,89 +196,140 @@
 .kwey-doc h2,
 .kwey-doc h3,
 .kwey-doc h4 {
-  line-height: 1.35;
-  margin: 1.2em 0 0.5em;
+  font-family: var(--font-display);
+  line-height: 1.34;
+  margin: 1.4em 0 0.55em;
+  letter-spacing: -0.012em;
 }
+
+.kwey-doc h1 { font-size: 1.7em; font-weight: 600; }
+.kwey-doc h2 { font-size: 1.36em; font-weight: 600; }
 
 .kwey-doc h3 {
-  font-size: var(--fs-md);
+  font-size: 1.06em;
+  font-weight: 600;
   color: var(--text-secondary);
   border-left: 3px solid var(--accent);
-  padding-left: 8px;
+  border-radius: 2px;
+  padding-left: 9px;
 }
 
-.kwey-doc p {
-  margin: 0.6em 0;
-}
+.kwey-doc h4 { font-size: 1em; color: var(--text-secondary); }
 
+.kwey-doc p { margin: 0.7em 0; }
 .kwey-doc ul,
-.kwey-doc ol {
-  padding-left: 1.6em;
-  margin: 0.6em 0;
-}
+.kwey-doc ol { padding-left: 1.55em; margin: 0.7em 0; }
+.kwey-doc li { margin: 0.2em 0; }
+.kwey-doc li::marker { color: var(--accent); }
 
 .kwey-doc blockquote {
-  margin: 0.8em 0;
-  padding: 2px 0 2px 12px;
-  border-left: 3px solid var(--border-strong);
+  margin: 1em 0;
+  padding: 6px 0 6px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--accent-faint) 45%, transparent);
   color: var(--text-secondary);
 }
 
 .kwey-doc pre {
-  background: var(--bg-alt);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px;
+  background: var(--code-bg);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-md);
+  padding: 13px 15px;
   overflow: auto;
+  line-height: 1.65;
 }
 
 .kwey-doc code {
-  background: var(--bg-alt);
-  border-radius: 3px;
-  padding: 1px 4px;
-  font-size: 0.92em;
+  background: var(--code-bg);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm);
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
 }
+
+.kwey-doc pre code { border: none; padding: 0; background: transparent; }
 
 .kwey-doc__plain {
   white-space: pre-wrap;
-  font-family: ui-monospace, Consolas, 'Cascadia Code', monospace;
-  font-size: var(--fs-sm);
-  line-height: 1.6;
   max-width: 1000px;
   margin: 0 auto;
+  padding: 28px 34px;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-alt) 45%, transparent);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.75;
 }
 
 .kwey-doc__table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   width: 100%;
-  margin: 0.8em 0;
+  margin: 1em 0;
   font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .kwey-doc__table th,
 .kwey-doc__table td {
-  border: 1px solid var(--border-strong);
-  padding: 4px 8px;
+  border-right: 1px solid var(--border-faint);
+  border-bottom: 1px solid var(--border-faint);
+  padding: 6px 10px;
   text-align: left;
   vertical-align: top;
   white-space: pre-wrap;
 }
 
+.kwey-doc__table tr > :first-child { border-left: 1px solid var(--border-faint); }
+.kwey-doc__table thead tr > :first-child { border-top: 1px solid var(--border-faint); }
+
 .kwey-doc__table thead th {
-  background: var(--bg-panel);
   position: sticky;
   top: 0;
+  z-index: 1;
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 .kwey-doc__note {
   color: var(--text-dim);
   font-size: var(--fs-xs);
-  margin: 8px 0 0;
+  margin: 10px 0 0;
 }
 
-.kwey-doc img {
-  max-width: 100%;
+/* docx / html 转换出的原生表格（无专用类名时） */
+.kwey-doc table:not(.kwey-doc__table) {
+  width: 100%;
+  margin: 1em 0;
+  border-collapse: collapse;
+  font-size: 0.96em;
+  font-variant-numeric: tabular-nums;
 }
+
+.kwey-doc table:not(.kwey-doc__table) th,
+.kwey-doc table:not(.kwey-doc__table) td {
+  padding: 7px 11px;
+  border: 1px solid var(--border-faint);
+  text-align: left;
+  vertical-align: top;
+}
+
+.kwey-doc table:not(.kwey-doc__table) th {
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.kwey-doc a { color: var(--accent); text-underline-offset: 2px; }
+.kwey-doc blockquote > :first-child { margin-top: 0; }
+.kwey-doc blockquote > :last-child { margin-bottom: 0; }
+
+.kwey-doc img { max-width: 100%; border-radius: var(--radius-sm); }
+
 /* ---- docx 应用内富文本编辑 ---- */
 .docx-editor__toolbar {
   position: sticky;
@@ -233,80 +338,109 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 6px 0;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  gap: var(--sp-1);
+  padding: 8px 0;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border-faint);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
+.docx-editor__toolbar .btn { border-radius: 999px; }
+
 .docx-editor__area {
+  max-width: 900px;
+  margin: 0 auto;
   outline: none;
-  min-height: 50vh;
-  padding: 16px 20px;
+  min-height: 58vh;
+  padding: 36px 44px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--paper-shadow);
+  color: var(--text);
+  font-size: var(--font-editor);
+  line-height: 1.8;
 }
 
 .docx-editor__area:focus {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: var(--paper-shadow), 0 0 0 3px var(--accent-faint);
 }
 
 /* ---- 图片裁剪模式 ---- */
 .crop-wrap {
   position: relative;
   display: inline-block;
+  max-width: 100%;
 }
 
-.crop-wrap .file-viewer__image {
-  cursor: crosshair;
-}
+.crop-wrap .file-viewer__image { cursor: crosshair; }
 
 .crop-selection {
   position: absolute;
   border: 1px dashed var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 9999px var(--scrim);
   pointer-events: none;
 }
 
-.crop-selection.hidden {
-  display: none;
-}
+.crop-selection.hidden { display: none; }
 
 /* ---- OCR 结果面板 ---- */
 .ocr-panel {
-  margin-top: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-panel);
+  max-width: 940px;
+  margin: 18px auto 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-alt) 45%, transparent);
 }
 
 .ocr-panel__head {
-  margin-bottom: 8px;
+  margin-bottom: 9px;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
+  letter-spacing: 0.01em;
 }
 
 .ocr-panel__text {
   width: 100%;
   min-height: 180px;
   resize: vertical;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text);
   font-size: var(--fs-sm);
-  line-height: 1.6;
-  font-family: inherit;
+  line-height: 1.7;
+  font-family: var(--font-mono);
   box-sizing: border-box;
+}
+
+.ocr-panel__text:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-faint);
 }
 
 .ocr-panel__actions {
   display: flex;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--sp-2);
+  margin-top: 9px;
+}
+
+/* ---------------- 响应式 / 动效降级 ---------------- */
+@media (max-width: 900px) {
+  .file-viewer__bar { flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+  .file-viewer__meta { flex: 1 1 100%; order: 3; }
+  .file-viewer__body { padding: 16px 16px 44px; }
+  .file-viewer__doc { padding: 26px 22px 36px; }
+  .kwey-doc__plain { padding: 20px 18px; }
+  .docx-editor__area { padding: 24px 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-viewer__imagebar { transition: none; }
 }
