@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from app.telemetry import log_event, record_lock_wait
+
 CJK_RE = re.compile(r"([\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff])")
 
 
@@ -116,14 +118,26 @@ class IndexDatabase:
     def connect(self) -> None:
         db_path = self._root / ".kwey" / "index.db"
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._conn.execute("PRAGMA foreign_keys=ON")
-        for stmt in DDL:
-            self._conn.execute(stmt)
-        self._migrate()
-        self._conn.commit()
+        started = time.perf_counter()
+        try:
+            self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+            # 瞬时写冲突先等 5s，而不是直接 database is locked；等待与失败都留痕。
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            for stmt in DDL:
+                self._conn.execute(stmt)
+            self._migrate()
+            self._conn.commit()
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                record_lock_wait("index.connect", (time.perf_counter() - started) * 1000,
+                                 False, str(exc))
+            raise
+        else:
+            log_event("db", "connect", ok=True, busy_timeout_ms=5000,
+                      duration_ms=round((time.perf_counter() - started) * 1000, 2))
 
     def _migrate(self) -> None:
         """老库增列（CREATE TABLE IF NOT EXISTS 不会补列）。幂等，失败不阻断启动。"""

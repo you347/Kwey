@@ -21,6 +21,23 @@ export function escapeHtml(text) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+/**
+ * 空态 / 纯文本提示统一走 DOM builder：文本一律经 textContent 落地，
+ * 不再为了一句静态文案使用 innerHTML（Phase 2-B 危险 sink 收口）。
+ * @param {HTMLElement} container 容器
+ * @param {string} text 纯文本（可含任意用户内容，不解释为 HTML）
+ * @param {{className?: string, error?: boolean}} [opts]
+ */
+export function setEmpty(container, text, { className = 'panel-empty', error = false } = {}) {
+  if (!container) return null;
+  container.textContent = '';
+  const el = document.createElement('div');
+  el.className = error ? `${className} ${className}--error` : className;
+  el.textContent = String(text == null ? '' : text);
+  container.appendChild(el);
+  return el;
+}
+
 /** vault 相对路径取文件名。 */
 export function basename(p) {
   const parts = String(p || '').replace(/\\/g, '/').split('/');

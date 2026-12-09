@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -19,6 +20,7 @@ from app.api import deps
 from app.api.ws import hub
 from app.paths import PathError
 from app.runtime import resource_root
+from app.telemetry import log_event
 
 logger = logging.getLogger("kwey.server")
 
@@ -210,6 +212,33 @@ def create_app(
                     return _forbidden(f"拒绝跨源写入：Referer 不受信任（{referer_host or '空'}）")
         return await call_next(request)
 
+    # ---------------------------------------------------------- 结构化请求日志
+    @app.middleware("http")
+    async def _telemetry_middleware(request: Request, call_next):
+        """按模块记录 /api/* 的耗时与状态；慢请求单独留痕，便于定位卡顿。
+
+        健康检查与静态资源不采样（前者高频、后者无诊断价值）；日志写入异常
+        由 log_event 内部吞掉，绝不影响响应。
+        """
+        path = request.url.path
+        if not path.startswith("/api/") or path == "/api/health":
+            return await call_next(request)
+        started = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            elapsed = round((time.perf_counter() - started) * 1000, 2)
+            parts = path.split("/")
+            caller = parts[2] if len(parts) > 2 else "misc"
+            log_event("http", "request", caller=caller, method=request.method,
+                      path=path, status=status, ok=status < 400, duration_ms=elapsed)
+            if elapsed >= 1000:
+                log_event("http", "slow_request", caller=caller, method=request.method,
+                          path=path, duration_ms=elapsed)
+
     # ---------------------------------------------------------- 路由注册
     from app.api.routes_system import router as system_router
     from app.api.routes_system import static_router
@@ -258,6 +287,8 @@ def create_app(
     from app.api.routes_freshness import router as freshness_router
     from app.api.routes_duty import router as duty_router
     from app.api.routes_session import router as session_router
+    from app.api.routes_telemetry import router as telemetry_router
+    from app.api.routes_extensions import router as extensions_router
 
     app.include_router(system_router)
     app.include_router(vaults_router)   # 最近知识库（/api/vaults/recent、/forget）
@@ -302,6 +333,8 @@ def create_app(
     app.include_router(freshness_router)   # P2-D 知识保鲜（只读状态 / 替代路径）
     app.include_router(duty_router)        # A0 值班（职责 / 提案 / 审批 / 暂停）
     app.include_router(session_router)     # C 会话蒸馏草案（预览 / 确认落地）
+    app.include_router(telemetry_router)   # 前端错误上报 → 结构化日志
+    app.include_router(extensions_router)  # 核心/扩展边界清单与开关
 
     # ---------------------------------------------------------- 静态托管
     @app.middleware("http")

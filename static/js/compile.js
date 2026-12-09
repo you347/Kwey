@@ -3,7 +3,7 @@
 
 import { api } from './api.js';
 import { emit } from './state.js';
-import { $, escapeHtml, toast } from './utils.js';
+import { $, escapeHtml, setEmpty, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { showBusy } from './organize.js';
 
@@ -44,9 +44,9 @@ export function openCompile() {
   lastOps = [];
   lastDiffs = [];
   $('#compile-status').textContent = '仅预演，未写盘';
-  $('#compile-ops').innerHTML = '<div class="panel-empty">填入编译指令后点击「生成预演」；raw/ 保持只读。</div>';
-  $('#compile-diffs').innerHTML = '<div class="panel-empty">预演 diff 会显示在这里，可逐项勾选。</div>';
-  $('#compile-health').innerHTML = '<div class="panel-empty">正在读取库体检…</div>';
+  setEmpty($('#compile-ops'), '填入编译指令后点击「生成预演」；raw/ 保持只读。');
+  setEmpty($('#compile-diffs'), '预演 diff 会显示在这里，可逐项勾选。');
+  setEmpty($('#compile-health'), '正在读取库体检…');
   $('#btn-compile-apply').disabled = true;
   overlay.classList.remove('hidden');
   $('#compile-instruction').focus();

@@ -8,7 +8,7 @@
 
 import { api, reportError } from './api.js';
 import { state, on, emit } from './state.js';
-import { $, escapeHtml, toast } from './utils.js';
+import { $, escapeHtml, setEmpty, toast } from './utils.js';
 import * as shell from './shell.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -132,7 +132,7 @@ export async function refreshLocalGraph(path) {
   if (!localEl) return;
   const target = path === undefined ? (state.activePath || currentPath) : path;
   if (!target) {
-    localEl.innerHTML = '<div class="graph-empty">打开一篇笔记查看本地图谱</div>';
+    setEmpty(localEl, '打开一篇笔记查看本地图谱', { className: 'graph-empty' });
     return;
   }
   if (!localView) localView = new GraphView(localEl, { kind: 'local', statsEl: null });
@@ -140,7 +140,7 @@ export async function refreshLocalGraph(path) {
     const data = await api.get('/api/graph/local', { path: target, depth: localDepth });
     await localView.setData(data, { focusPath: target });
   } catch (err) {
-    localEl.innerHTML = `<div class="graph-empty">${escapeHtml(err.message)}</div>`;
+    setEmpty(localEl, err.message, { className: 'graph-empty' });
   }
 }
 

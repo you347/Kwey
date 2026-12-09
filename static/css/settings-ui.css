@@ -5,6 +5,21 @@
    约束：所有颜色 / 圆角 / 阴影 / 时长一律走 themes.css 的 token；
         三套皮肤（ink / slate / aurora）× 明暗自动正确。
    ============================================================ */
+
+/* Phase 4：扩展与精简模式卡片（沿用设置页语义 token，不写死色值） */
+#settings-page .ext-panel { display: grid; gap: 10px; }
+#settings-page .ext-hint,
+#settings-page .ext-status { margin: 0; font-size: 12px; color: var(--su-text); opacity: .72; }
+#settings-page .ext-list { display: grid; gap: 6px; }
+#settings-page .ext-item {
+  display: grid; grid-template-columns: auto 1fr; gap: 2px 8px;
+  align-items: center; cursor: pointer; font-size: 13px;
+}
+#settings-page .ext-item input { accent-color: var(--su-accent); }
+#settings-page .ext-item small {
+  grid-column: 2; font-size: 11px; color: var(--su-text); opacity: .6;
+}
+
 #settings-page {
   /* 语义别名：只引用全局 token，不写死色值，随 data-skin / data-theme 联动 */
   --su-accent: var(--accent);

@@ -3,7 +3,7 @@
 import { api, reportError, renewToken } from './api.js';
 import { state, emit } from './state.js';
 import { saveSettings } from './settings/index.js';
-import { $, escapeHtml, toast, confirmDialog } from './utils.js';
+import { $, escapeHtml, setEmpty, toast, confirmDialog } from './utils.js';
 
 const LS_TOKEN = 'kwey.agent.token';
 let initialized = false;
@@ -132,7 +132,7 @@ async function refreshTokens() {
   const box = $('#agent-token-list');
   if (!box) return;
   if (!token()) {
-    box.innerHTML = '<div class="panel-empty">尚未生成访问 token</div>';
+    setEmpty(box, '尚未生成访问 token');
     return;
   }
   try {
@@ -141,7 +141,7 @@ async function refreshTokens() {
     });
     const list = data.tokens || [];
     if (!list.length) {
-      box.innerHTML = '<div class="panel-empty">尚未生成访问 token</div>';
+      setEmpty(box, '尚未生成访问 token');
       return;
     }
     box.innerHTML = list.map((t) => `
@@ -155,7 +155,7 @@ async function refreshTokens() {
       btn.addEventListener('click', () => revoke(btn.dataset.token));
     });
   } catch (err) {
-    box.innerHTML = `<div class="panel-empty">${escapeHtml(err.message)}</div>`;
+    setEmpty(box, err.message, { error: true });
   }
 }
 

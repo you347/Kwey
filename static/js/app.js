@@ -1,6 +1,8 @@
 /* 应用入口：初始化各模块、绑定快捷键、WS 订阅分发、自动保存（T10 编排）。 */
 
 import { api, connectWS, reportError } from './api.js';
+import { initTelemetry } from './telemetry.js';
+import { initExtensions } from './extensions.js';
 import { state, on, emit } from './state.js';
 import { debounce, escapeHtml, toast, wordCount, saveStateKind, copyPath, basename, stripMd, $, $all } from './utils.js';
 import { askText } from './dialog.js';
@@ -68,6 +70,8 @@ let conflictBusy = false;
 
 /* ------------------------------------------------------------------ 启动 */
 async function bootstrap() {
+  initTelemetry();          // 最早挂载：启动期异常也要能上报
+  await initExtensions();   // 拉扩展清单后再注册命令，保证过滤规则就绪
   shell.initShell();
   provenance.initProvenance();
   freshness.initFreshness();

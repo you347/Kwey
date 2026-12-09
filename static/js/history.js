@@ -2,7 +2,7 @@
 
 import { api, reportError } from './api.js';
 import { state, emit } from './state.js';
-import { $, escapeHtml, toast, confirmDialog } from './utils.js';
+import { $, escapeHtml, setEmpty, toast, confirmDialog } from './utils.js';
 
 let initialized = false;
 
@@ -38,15 +38,15 @@ function fmt(ts) {
 async function refresh() {
   const box = $('#history-list');
   const path = state.activePath;
-  box.innerHTML = '<div class="panel-empty">正在读取快照…</div>';
+  setEmpty(box, '正在读取快照…');
   const status = await api.get('/api/history/status');
   if (!status.available) {
-    box.innerHTML = '<div class="panel-empty">系统未安装 git，快照功能不可用。</div>';
+    setEmpty(box, '系统未安装 git，快照功能不可用。');
     return;
   }
   const log = await api.get('/api/history/log', { path, limit: 30 });
   if (!log.length) {
-    box.innerHTML = '<div class="panel-empty">这篇笔记暂无快照。请在「设置 → Agent Link」开启 git 快照，之后每次写盘会自动提交。</div>';
+    setEmpty(box, '这篇笔记暂无快照。请在「设置 → Agent Link」开启 git 快照，之后每次写盘会自动提交。');
     return;
   }
   box.innerHTML = log.map((item) => `

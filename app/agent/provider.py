@@ -20,6 +20,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.parser import frontmatter as fm_mod
 from app.paths import PathError, is_ignored, normalize_rel, validate_relative
+from app.telemetry import timed
 
 # 缺省配置（字段均可选，缺省给合理默认）
 DEFAULTS: Dict[str, Any] = {
@@ -537,13 +538,16 @@ class AgentProvider:
         """
         limit = float(self.config["timeout"] if timeout is None else timeout)
         req = self._request(url, payload, use_bearer)
-        try:
-            with urllib.request.urlopen(req, timeout=limit) as resp:
-                return resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            raise self._http_provider_error(exc) from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise self._network_provider_error(exc, limit) from None
+        # 结构化日志：LLM 调用耗时 / 超时 / 失败类型（timed 自动记 ok 与 error）。
+        # 只记超时配置，不记 URL（endpoint 可能带密钥查询串）。
+        with timed("llm", "provider_call", timeout_s=limit):
+            try:
+                with urllib.request.urlopen(req, timeout=limit) as resp:
+                    return resp.read().decode("utf-8", errors="replace")
+            except urllib.error.HTTPError as exc:
+                raise self._http_provider_error(exc) from None
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raise self._network_provider_error(exc, limit) from None
 
     @staticmethod
     def _parse_ops(raw_text: str) -> List[Dict[str, Any]]:

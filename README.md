@@ -269,3 +269,12 @@ python -m pytest tests/ -m perf -v    # 仅性能基准
 - 图谱为自研 SVG 力导向（非 D3），节点 >500 时 O(n²) 计算偏重，无缩放平移。
 - `templates/` 被索引忽略，模板 frontmatter 占位符须加引号（`title: "{{title}}"`）；大纲基于已落盘正文。
 - pywebview 模式依赖系统 WebView2 运行时；不可用时自动降级浏览器模式。
+
+## 工程闸门（Phase 2 / Phase 4）
+
+- **全量单测**：`python -m pytest tests/ -q`。真实浏览器 E2E 默认跳过，不影响单测速度。
+- **前端静态检查**：`python tools/check_frontend.py`，检查 70 个自有 ES module 的语法（`node --input-type=module --check`）、`innerHTML` 等危险 DOM sink 分类，并与 `tools/frontend-baseline.json` 对比防止膨胀/新增未转义插值；已由 `tests/test_frontend_lint.py` 纳入每次全量 pytest。基线按内容指纹记录，插入行号不会误报。
+- **真实浏览器冒烟**：`KWAY_E2E=1 python -m pytest tests/e2e -q`（10 个用例，约 20 秒，起真实 `main.py --server`；覆盖文件树、双链预览、改名重写、Ctrl+O/P/Shift+F、主题与标签刷新恢复、XSS 回归、精简模式边界）。**每次大改前端后必跑** `python tools/check_frontend.py --e2e`（lint + E2E 一次跑完）。
+- **结构化日志**：`%LOCALAPPDATA%\Kwey\logs\telemetry.jsonl`（JSON Lines）。记录 `/api/*` 按模块的耗时与状态、慢请求、LLM 调用耗时/失败类型、SQLite 连接与锁等待、前端未捕获异常。测试可用 `KWEY_TELEMETRY_DIR` 重定向。
+- **核心内核 vs 扩展层**：清单唯一真源在 `app/extensions.py`（核心层始终启用、零回归；扩展层 8 组）。开关按 vault 存 `.kwey/extensions.json`，API 为 `GET/PUT /api/extensions`；设置页「常规 → 扩展与精简模式」可一键开启精简模式或单独关闭分组，收起对应命令面板入口，不删数据、不改后端路由。默认全部启用。
+- **仓库归档锚点**：`archive/website-and-agents-20261209` 分支保存站点与工具配置分离前的状态；三套官网仍随主仓库追踪（0.5.4 下载链接需要与发版版本同步），如需彻底移出 master，可从该分支找回后执行 `git rm --cached -r site site-v2 site-v3 .agents`。`.workbuddy/` 为工具数据目录，保留磁盘、勿删除。

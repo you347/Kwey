@@ -1,6 +1,7 @@
 /* 命令面板 Ctrl+P：命令注册表（按 id 去重/可注销）+ 模糊匹配 + 快捷键提示。 */
 
 import { fuzzyScore, $, showOverlay, hideOverlay } from './utils.js';
+import { isCommandVisible } from './extensions.js';
 
 const registry = new Map();
 let overlayEl = null;
@@ -55,11 +56,12 @@ export function closePalette() {
 }
 
 export function getCommands() {
-  return Array.from(registry.values());
+  // Phase 4：扩展层入口按开关收起；核心命令（清单外）始终保留。
+  return Array.from(registry.values()).filter((cmd) => isCommandVisible(cmd.id));
 }
 
 function render(query) {
-  filtered = Array.from(registry.values())
+  filtered = getCommands()
     .map((cmd) => ({ cmd, score: fuzzyScore(query, cmd.title) }))
     .filter((x) => x.score >= 0)
     .sort((a, b) => b.score - a.score)
