@@ -97,10 +97,25 @@ def services(vault_dir: Path):
     deps.reset_services()
 
 
+def install_auth_overrides(app):
+    """测试环境跳过「笔记/文件端点」的令牌校验层。
+
+    只覆盖 ``require_read_token / require_write_token`` 两个依赖，Agent Link
+    端点仍走真实鉴权（401/403 契约测试不受影响）。鉴权本身由
+    ``test_note_files_auth.py`` 用**未覆盖**的 app 单独验证。
+    """
+    from app.api.guard import require_read_token, require_write_token
+
+    fake = {"role": "admin", "name": "pytest", "created": ""}
+    app.dependency_overrides[require_read_token] = lambda: dict(fake)
+    app.dependency_overrides[require_write_token] = lambda: dict(fake)
+    return app
+
+
 @pytest.fixture
 def client(services):
     """FastAPI TestClient（lifespan 已执行：WS hub 绑定 EventBus）。"""
-    app = create_app()
+    app = install_auth_overrides(create_app())
     with TestClient(app) as c:
         yield c
 

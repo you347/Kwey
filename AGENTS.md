@@ -105,6 +105,8 @@ curl -s http://127.0.0.1:<port>/api/agent/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kwey.search","arguments":{"query":"计划"}}}'
 ```
 
+**本地 UI 笔记 / 文件端点**：`/api/note*`（读取与纯渲染 read 级，创建/保存/删除 write 级）与 `/api/files/*`（全部 write 级）统一经 `guard.require_read_token` / `require_write_token`。浏览器 UI 由 `api.js` 自动注入 `X-Kwey-Token` 并在 401 时续签；CLI（`kwey_cli.py`）与 MCP stdio 直接走 `VaultService` / `registry`，不经 REST，不受影响。未打开 vault 前的 `/api/health`、`/api/agent/bootstrap`、`/api/vault/open` 保持白名单。
+
 **跨源写入防护**：`/api/*` 的 `POST/PUT/PATCH/DELETE` 会校验 Host 与 Origin/Referer。
 Host 必须是 `127.0.0.1` / `localhost` / `[::1]` / 实际绑定主机；Origin（或仅有 Referer 时）
 的主机也必须在同一白名单，否则 403。两者都不带时放行——curl、CLI、MCP、测试等非浏览器

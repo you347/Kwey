@@ -41,6 +41,12 @@ def empty_client(empty_services):
     from fastapi.testclient import TestClient
 
     app = create_app()
+    # 本文件直接构造 TestClient（未走 conftest 的 client fixture），
+    # 需同样跳过笔记/文件端点的令牌层；鉴权本身由 test_note_files_auth.py 验证。
+    from app.api.guard import require_read_token, require_write_token
+
+    app.dependency_overrides[require_read_token] = lambda: {"role": "admin"}
+    app.dependency_overrides[require_write_token] = lambda: {"role": "admin"}
     with TestClient(app) as c:
         yield c
 

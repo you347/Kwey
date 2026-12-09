@@ -19,7 +19,10 @@ def api(page, server: str, method: str, path: str, body=None):
     """经页面同源 fetch 调 API，复用浏览器上下文，避免额外 HTTP 客户端依赖。"""
     return page.evaluate(
         """async ({base, method, path, body}) => {
-            const opts = {method, headers: {'Content-Type': 'application/json'}};
+            const tk = localStorage.getItem('kwey.agent.token') || '';
+            const opts = {method, headers: {
+                'Content-Type': 'application/json', 'X-Kwey-Token': tk,
+            }};
             if (body !== null) opts.body = JSON.stringify(body);
             const res = await fetch(base + path, opts);
             return await res.json();

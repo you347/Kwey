@@ -1,4 +1,9 @@
-"""笔记路由：读取/创建/保存/删除、wikilink 解析、渲染、嵌入。"""
+"""笔记路由：读取/创建/保存/删除、wikilink 解析、渲染、嵌入。
+
+鉴权（Phase 1 可选补强 / 本轮收口）：全部端点经 ``guard`` 的 read/write 级
+令牌依赖。读端点（含纯渲染，不落盘）用 read，写端点用 write。浏览器 UI 由
+``api.js`` 自动注入令牌并在 401 时续签，CLI / MCP stdio 不走 REST 不受影响。
+"""
 
 from __future__ import annotations
 
@@ -6,9 +11,10 @@ import mimetypes
 from html import escape
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.api import deps
+from app.api.guard import require_read_token, require_write_token
 from app.models import NoteCreateRequest, NoteUpdateRequest, RenderRequest
 from app.parser.outline import extract_outline
 from app.parser.renderer import render_markdown
@@ -24,13 +30,13 @@ MAX_EMBED_DEPTH = 3
 
 
 @router.get("/note")
-async def get_note(path: str):
+async def get_note(path: str, _auth=Depends(require_read_token)):
     vault = deps.require_vault()
     return {"code": 0, "data": vault.read_note(path), "message": "ok"}
 
 
 @router.post("/note")
-async def create_note(req: NoteCreateRequest):
+async def create_note(req: NoteCreateRequest, _auth=Depends(require_write_token)):
     vault = deps.require_vault()
     meta = vault.create_note(
         req.path, content=req.content, frontmatter=req.frontmatter, actor=LOCAL_UI_ACTOR
@@ -39,7 +45,7 @@ async def create_note(req: NoteCreateRequest):
 
 
 @router.put("/note")
-async def update_note(req: NoteUpdateRequest):
+async def update_note(req: NoteUpdateRequest, _auth=Depends(require_write_token)):
     vault = deps.require_vault()
     result = vault.write_note(
         req.path,
@@ -52,14 +58,14 @@ async def update_note(req: NoteUpdateRequest):
 
 
 @router.delete("/note")
-async def delete_note(path: str):
+async def delete_note(path: str, _auth=Depends(require_write_token)):
     vault = deps.require_vault()
     trash_path = vault.delete_note(path, actor=LOCAL_UI_ACTOR)
     return {"code": 0, "data": {"trash_path": trash_path}, "message": "ok"}
 
 
 @router.get("/note/resolve")
-async def resolve_note(target: str, source: Optional[str] = None):
+async def resolve_note(target: str, source: Optional[str] = None, _auth=Depends(require_read_token)):
     """wikilink 目标解析；不存在时 exists=false（前端提示创建）。
 
     ``source`` 为发起解析的笔记路径：提供后按「精确路径 → 同目录 → 全库唯一名」
@@ -86,7 +92,7 @@ def _resolver():
 
 
 @router.get("/note/render")
-async def render_note(path: str, source: Optional[str] = None):
+async def render_note(path: str, source: Optional[str] = None, _auth=Depends(require_read_token)):
     """服务端 markdown-it 渲染（预览兜底）：wikilink/嵌入/标签/图片路径已处理。"""
     vault = deps.require_vault()
     doc = vault.read_note(path)
@@ -97,7 +103,8 @@ async def render_note(path: str, source: Optional[str] = None):
 
 
 @router.post("/note/render")
-async def render_note_content(req: RenderRequest, source: Optional[str] = None):
+async def render_note_content(req: RenderRequest, source: Optional[str] = None,
+                              _auth=Depends(require_read_token)):
     """实时预览：渲染编辑器当前正文（未落盘），不改动磁盘内容。"""
     vault = deps.require_vault()
     doc = vault.read_note(req.path)
@@ -107,7 +114,8 @@ async def render_note_content(req: RenderRequest, source: Optional[str] = None):
 
 
 @router.get("/note/embed")
-async def embed_note(path: str, depth: int = 0, source: Optional[str] = None):
+async def embed_note(path: str, depth: int = 0, source: Optional[str] = None,
+                     _auth=Depends(require_read_token)):
     """![[嵌入]] 内容块：md 渲染正文；图片直出 <img>；其他文件给链接。
 
     ``depth`` 为当前嵌入层级（根笔记 0）；超过 ``MAX_EMBED_DEPTH`` 直接返回
@@ -148,7 +156,7 @@ async def embed_note(path: str, depth: int = 0, source: Optional[str] = None):
 
 
 @router.get("/note/outline")
-async def note_outline(path: str):
+async def note_outline(path: str, _auth=Depends(require_read_token)):
     """大纲：ATX 标题层级/文本/行号（跳过围栏代码块与行内代码）。"""
     vault = deps.require_vault()
     doc = vault.read_note(path)

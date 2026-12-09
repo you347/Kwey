@@ -48,6 +48,20 @@ def require_token(request: Request, required_role: str = "read") -> Dict[str, An
     return _store().verify(extract_token(request), required_role)
 
 
+def require_read_token(request: Request) -> Dict[str, Any]:
+    """FastAPI 依赖形式（read 级）：笔记/文件读端点统一挂载。
+
+    单独成函数是为了让测试可以通过 ``app.dependency_overrides`` 精确替换这一层，
+    而不影响 Agent Link 端点自身的 401/403 契约测试。
+    """
+    return require_token(request, "read")
+
+
+def require_write_token(request: Request) -> Dict[str, Any]:
+    """FastAPI 依赖形式（write 级）：笔记/文件写端点统一挂载。"""
+    return require_token(request, "write")
+
+
 def verify_ws_token(token: str, required_role: str = "read") -> Dict[str, Any]:
     """WebSocket 握手鉴权：token 来自 query 参数（或首帧），无 Request 对象。
 

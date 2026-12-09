@@ -53,10 +53,11 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(marker)
 
 
-def http_json(method: str, url: str, body=None, timeout: float = 5):
+def http_json(method: str, url: str, body=None, timeout: float = 5, headers=None):
     payload = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
     req = urllib.request.Request(
-        url, data=payload, method=method, headers={"Content-Type": "application/json"}
+        url, data=payload, method=method,
+        headers={"Content-Type": "application/json", **(headers or {})},
     )
     with urllib.request.urlopen(req, timeout=timeout) as res:
         return json.loads(res.read().decode("utf-8"))
@@ -107,8 +108,15 @@ def server(vault_dir):
         proc.terminate()
         pytest.fail(f"Kwey 服务未在 40s 内就绪 (port={port}, rc={proc.poll()})")
 
+    # 笔记/文件端点已收口到 write 级令牌：E2E 用 bootstrap 的 admin 令牌准备数据，
+    # 浏览器侧则由 api.js 自动注入（app.js 启动时会 bootstrap 并写入 localStorage）。
+    boot = http_json("POST", base + "/api/agent/bootstrap", {}, timeout=10)
+    auth = {"X-Kwey-Token": boot["data"]["token"]}
     for path, content in NOTES.items():
-        resp = http_json("POST", base + "/api/note", {"path": path, "content": content}, timeout=10)
+        resp = http_json(
+            "POST", base + "/api/note", {"path": path, "content": content},
+            timeout=10, headers=auth,
+        )
         assert resp.get("code") == 0, (path, resp)
 
     yield base
