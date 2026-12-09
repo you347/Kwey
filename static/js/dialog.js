@@ -28,7 +28,7 @@ function openDialog(opts) {
     overlay.innerHTML = `
       <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
         <h3 class="dialog__title" id="dialog-title"></h3>
-        <p class="dialog__message hidden"></p>
+        <p class="dialog__message hidden" id="dialog-message"></p>
         <label class="dialog__label hidden" for="dialog-input"></label>
         <input id="dialog-input" class="dialog__input hidden" type="text" autocomplete="off" spellcheck="false"/>
         <div class="dialog__actions">
@@ -36,7 +36,9 @@ function openDialog(opts) {
           <button type="button" class="btn dialog__ok"></button>
         </div>
       </div>`;
+    if (opts.danger) overlay.classList.add('dialog-overlay--danger');
     const panel = overlay.firstElementChild;
+    if (!isText) panel.setAttribute('aria-describedby', 'dialog-message');
     const titleEl = overlay.querySelector('.dialog__title');
     const msgEl = overlay.querySelector('.dialog__message');
     const labelEl = overlay.querySelector('.dialog__label');

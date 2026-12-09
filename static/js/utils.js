@@ -64,15 +64,47 @@ export function fuzzyScore(query, text) {
 export function toast(message, type = 'info', duration = 3200) {
   const box = document.getElementById('toasts');
   if (!box) return null;
+  const kind = type === 'error' ? 'error' : (type === 'success' ? 'success' : 'info');
   const el = document.createElement('div');
-  el.className = `toast${type === 'error' ? ' toast--error' : ''}${type === 'success' ? ' toast--success' : ''}`;
+  el.className = `toast toast--${kind}`;
+  el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
   el.textContent = message;
+  if (!box.hasAttribute('role')) {
+    box.setAttribute('role', 'region');
+    box.setAttribute('aria-live', 'polite');
+    box.setAttribute('aria-label', '通知');
+  }
   box.appendChild(el);
   setTimeout(() => {
     el.classList.add('toast--out');
     setTimeout(() => el.remove(), 200);
   }, duration);
   return el;
+}
+
+/** 打开浮层（移除 hidden，并清掉正在播的退场态）。 */
+export function showOverlay(el) {
+  if (!el) return;
+  el.classList.remove('is-closing');
+  el.classList.remove('hidden');
+}
+
+/** 关闭浮层：先播 is-closing 退场动画，动画结束（或兜底超时）后再隐藏。 */
+export function hideOverlay(el) {
+  if (!el || el.classList.contains('hidden')) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    el.classList.add('hidden');
+    return;
+  }
+  el.classList.add('is-closing');
+  const done = () => {
+    // 期间可能被重新打开（showOverlay 已清掉 is-closing），此时不要隐藏
+    if (!el.classList.contains('is-closing')) return;
+    el.classList.remove('is-closing');
+    el.classList.add('hidden');
+  };
+  el.addEventListener('animationend', done, { once: true });
+  setTimeout(done, 400);
 }
 
 /** 确认浮层（应用内样式化对话框，异步）。 */

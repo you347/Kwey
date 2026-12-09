@@ -2,7 +2,7 @@
 
 import { api, reportError } from './api.js';
 import { state, emit } from './state.js';
-import { $, escapeHtml, fuzzyScore, toast, basename, stripMd } from './utils.js';
+import { $, escapeHtml, fuzzyScore, toast, basename, stripMd, showOverlay, hideOverlay } from './utils.js';
 
 let initialized = false;
 let overlayEl = null;
@@ -25,12 +25,15 @@ export function initTemplates() {
     if (e.target === overlayEl) closeTemplates();
   });
 
+  listEl.setAttribute('role', 'listbox');
+  listEl.setAttribute('aria-label', '模板');
   inputEl.addEventListener('input', () => {
     selected = 0;
     render(inputEl.value);
   });
   inputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { closeTemplates(); return; }
+    if (e.key === 'Tab') { e.preventDefault(); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); move(1); return; }
     if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); return; }
     if (e.key === 'Enter') { e.preventDefault(); pick(); }
@@ -51,7 +54,7 @@ export function initTemplates() {
 export function openTemplates() {
   initTemplates();
   if (!overlayEl || !inputEl || !listEl) return;
-  overlayEl.classList.remove('hidden');
+  showOverlay(overlayEl);
   inputEl.value = '';
   items = [];
   filtered = [];
@@ -62,16 +65,18 @@ export function openTemplates() {
 }
 
 function closeTemplates() {
-  if (overlayEl) overlayEl.classList.add('hidden');
+  if (overlayEl) hideOverlay(overlayEl);
 }
 
 async function loadTemplates() {
+  listEl.innerHTML = '<div class="panel-loading"><span class="panel-loading__spinner"></span>读取模板…</div>';
   try {
     const data = await api.get('/api/templates');
     items = Array.isArray(data) ? data : [];
     selected = 0;
     render(inputEl ? inputEl.value : '');
   } catch (err) {
+    listEl.innerHTML = '<div class="panel-empty panel-empty--center">模板读取失败<br/>请稍后重试</div>';
     reportError(err);
   }
 }
@@ -89,14 +94,20 @@ function render(query) {
 
   listEl.innerHTML = '';
   if (!filtered.length) {
-    listEl.innerHTML = '<div class="panel-empty">暂无模板（放在 templates/ 目录下的 .md 文件）</div>';
+    listEl.innerHTML = '<div class="panel-empty panel-empty--center">暂无模板<br/>放在 templates/ 目录下的 .md 文件会出现在这里</div>';
     return;
   }
+  const head = document.createElement('div');
+  head.className = 'results-meta';
+  head.innerHTML = `<span>${filtered.length} 个模板</span><span class="results-meta__stat">templates/</span>`;
+  listEl.appendChild(head);
   filtered.forEach((t, i) => {
     const el = document.createElement('div');
     el.className = `result-item${i === selected ? ' result-item--active' : ''}`;
     el.dataset.path = t.path;
     el.dataset.index = String(i);
+    el.setAttribute('role', 'option');
+    el.setAttribute('aria-selected', i === selected ? 'true' : 'false');
     el.innerHTML = `
       <span class="result-item__title">${escapeHtml(t.name)}</span>
       <span class="result-item__path">${escapeHtml(t.path)}</span>`;

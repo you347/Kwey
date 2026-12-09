@@ -1,6 +1,6 @@
 /* 命令面板 Ctrl+P：命令注册表（按 id 去重/可注销）+ 模糊匹配 + 快捷键提示。 */
 
-import { fuzzyScore, $ } from './utils.js';
+import { fuzzyScore, $, showOverlay, hideOverlay } from './utils.js';
 
 const registry = new Map();
 let overlayEl = null;
@@ -29,10 +29,13 @@ export function initPalette() {
   inputEl = $('#palette-input');
   resultsEl = $('#palette-results');
 
+  resultsEl.setAttribute('role', 'listbox');
+  resultsEl.setAttribute('aria-label', '命令');
   overlayEl.addEventListener('mousedown', (e) => { if (e.target === overlayEl) closePalette(); });
   inputEl.addEventListener('input', () => render(inputEl.value));
   inputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { closePalette(); return; }
+    if (e.key === 'Tab') { e.preventDefault(); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
     if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
     if (e.key === 'Enter') { e.preventDefault(); pick(); }
@@ -40,7 +43,7 @@ export function initPalette() {
 }
 
 export function openPalette() {
-  overlayEl.classList.remove('hidden');
+  showOverlay(overlayEl);
   inputEl.value = '';
   selected = 0;
   render('');
@@ -48,7 +51,7 @@ export function openPalette() {
 }
 
 export function closePalette() {
-  overlayEl.classList.add('hidden');
+  hideOverlay(overlayEl);
 }
 
 export function getCommands() {
@@ -64,16 +67,21 @@ function render(query) {
   if (selected >= filtered.length) selected = 0;
   resultsEl.innerHTML = '';
   if (!filtered.length) {
-    resultsEl.innerHTML = '<div class="panel-empty">无匹配命令</div>';
+    resultsEl.innerHTML = '<div class="panel-empty panel-empty--center">无匹配命令<br/>试试「新建」「搜索」「切换」</div>';
     return;
   }
+  const head = document.createElement('div');
+  head.className = 'results-meta';
+  head.innerHTML = `<span>${filtered.length} 条命令</span><span class="results-meta__stat">↑↓ 选择 · Enter 执行</span>`;
+  resultsEl.appendChild(head);
   filtered.forEach((cmd, i) => {
     const el = document.createElement('div');
     el.className = `result-item${i === selected ? ' result-item--active' : ''}`;
+    el.setAttribute('role', 'option');
+    el.setAttribute('aria-selected', i === selected ? 'true' : 'false');
     el.innerHTML = `
-      <span class="result-item__title">${escapeText(cmd.title)}
-        ${cmd.hotkey ? `<span class="result-item__hotkey">${escapeText(cmd.hotkey)}</span>` : ''}
-      </span>`;
+      <span class="result-item__title">${escapeText(cmd.title)}</span>
+      ${cmd.hotkey ? `<span class="result-item__hotkey">${escapeText(cmd.hotkey)}</span>` : ''}`;
     el.addEventListener('click', () => { run(cmd); });
     resultsEl.appendChild(el);
   });
