@@ -33,7 +33,10 @@ async function run(force) {
     const data = await api.get('/api/update/check', force ? { force: '1' } : {});
     render(data, force);
   } catch (err) {
-    if (status) status.textContent = `检查失败：${err.message}`;
+    if (status) {
+      status.textContent = `检查失败：${err.message}`;
+      status.dataset.tone = 'error';
+    }
   } finally {
     inFlight = false;
   }
@@ -45,11 +48,13 @@ function render(data, force) {
   if (!status) return;
   if (!data.ok) {
     status.textContent = `${current} · ${data.message || '检查更新失败'}`;
+    status.dataset.tone = 'error';
     if (force) toast('检查更新失败：网络不可达', 'error');
     return;
   }
   if (!data.has_update) {
     status.textContent = `${current} · 已是最新（远端 ${data.latest}）`;
+    status.dataset.tone = 'success';
     if (force) toast('已是最新版本', 'success');
     return;
   }
@@ -57,6 +62,7 @@ function render(data, force) {
   const size = data.latest_version ? `v${data.latest_version}` : data.latest;
   status.innerHTML = `${current} → <b>${escapeHtml(size)}</b> 可用　` +
     (url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">下载更新</a>` : '');
+  status.dataset.tone = 'warn';
   toast(`发现新版本 ${size}，可在设置 → 关于 查看`, 'info', 6000);
 }
 

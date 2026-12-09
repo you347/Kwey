@@ -126,20 +126,25 @@ function renderRemoteSelect(cfg, info) {
 function renderBindHint(info) {
   const el = $('#autopush-bind-hint');
   if (!el) return;
+  delete el.dataset.tone;
   if (!info.git_available) {
     el.textContent = '系统未安装 git，无法绑定仓库';
+    el.dataset.tone = 'error';
     return;
   }
   if (!info.repo) {
     el.textContent = 'vault 还没初始化 git 仓库，请先在「文件与快照」里开启 git 快照';
+    el.dataset.tone = 'warn';
     return;
   }
   const remotes = info.remotes || [];
   if (!remotes.length) {
     el.textContent = '尚未绑定远程仓库：填入地址后点「绑定仓库」';
+    el.dataset.tone = 'warn';
     return;
   }
   el.textContent = `已绑定：${remotes.map((r) => `${r.name} → ${shortUrl(r.url, 60)}`).join('　｜　')}`;
+  el.dataset.tone = 'success';
 }
 
 /** 绑定 / 替换远端地址（同名已存在即视为用户确认更换）。 */
@@ -188,6 +193,9 @@ function renderStatus(s) {
     text += `\n${s.last_result.message}`;
   }
   el.textContent = text;
+  if (s.state === 'paused' || s.state === 'error') el.dataset.tone = 'error';
+  else if (s.state === 'running') el.dataset.tone = 'warn';
+  else delete el.dataset.tone;
 }
 
 async function saveConfig() {

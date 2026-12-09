@@ -5,6 +5,7 @@
 import { api, reportError } from './api.js';
 import { $, toast } from './utils.js';
 import { registerSection } from './settings/registry.js';
+import { mountAiGenerating, destroyLeibox } from './leibox/index.js';
 
 export const STYLE_ID = 'kwey-user-css';
 export const SECTION_ID = 'theme-editor-section';
@@ -45,7 +46,8 @@ export function initThemeEditor() {
         <input id="theme-ai-request" class="settings-input" type="text" placeholder="例如：把强调色改成暖橙色，圆角更大，暗色主题文字柔和一些"/>
         <button id="btn-theme-generate" class="btn btn--primary">AI 生成</button>
       </div>
-      <div id="theme-ai-status" class="settings-muted"></div>
+      <div id="theme-ai-status" class="settings-muted" role="status" aria-live="polite"></div>
+      <div id="theme-ai-live" class="theme-ai-live" hidden aria-hidden="true"></div>
     </div>
     <label class="settings-row">
       <span class="settings-row__label">实时预览（不写盘）</span>
@@ -88,14 +90,15 @@ export async function refresh() {
   try {
     data = await api.get('/api/theme/custom');
   } catch (err) {
-    setStatus(`读取自定义主题失败：${err.message || err}`);
+    setStatus(`读取自定义主题失败：${err.message || err}`, 'error');
     return;
   }
   area.value = data.css || '';
   $('#theme-enabled').checked = !!data.enabled;
   syncStyle();
   await loadKnownTokens();
-  setStatus(withAudit(data.enabled && data.css ? '自定义主题已启用' : '未启用自定义主题'));
+  setStatus(withAudit(data.enabled && data.css ? '自定义主题已启用' : '未启用自定义主题'),
+    data.enabled && data.css ? 'success' : null);
 }
 
 /** 拉取内置样式表的类名 / ID 清单（一次即可）；失败则不体检，不阻塞主题功能。 */
@@ -141,9 +144,12 @@ function withAudit(base) {
   return `${base}（注意：${detail}，可能写错了）`;
 }
 
-function setStatus(text) {
+function setStatus(text, tone) {
   const el = $('#theme-status');
-  if (el) el.textContent = text;
+  if (!el) return;
+  el.textContent = text;
+  if (tone) el.dataset.tone = tone;
+  else delete el.dataset.tone;
 }
 
 function removeStyle() {
@@ -158,7 +164,7 @@ function syncStyle() {
   const css = area.value;
   if (FORBIDDEN_RE.test(css)) {
     removeStyle();
-    setStatus('含被禁止的片段（@import / url(http / expression( / javascript:），预览与保存都会拒绝');
+    setStatus('含被禁止的片段（@import / url(http / expression( / javascript:），预览与保存都会拒绝', 'error');
     return false;
   }
   if (!$('#theme-enabled').checked || !css.trim()) {
@@ -192,8 +198,37 @@ async function reset() {
   $('#theme-css').value = '';
   $('#theme-enabled').checked = false;
   removeStyle();
-  setStatus('已重置：自定义 CSS 已删除，恢复内置主题');
+  setStatus('已重置：自定义 CSS 已删除，恢复内置主题', 'success');
   toast('已重置自定义主题', 'success');
+}
+
+/** AI 等待态：LeiBox 点阵动画作为视觉主体，#theme-ai-status 保留可读文案。 */
+let aiHandle = null;
+
+async function showAiWaiting() {
+  const live = $('#theme-ai-live');
+  if (!live || aiHandle) return;
+  live.hidden = false;
+  try {
+    aiHandle = await mountAiGenerating(live, {
+      reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      width: 420,
+      height: 420,
+    });
+  } catch {
+    aiHandle = null;
+  }
+  if (!aiHandle) live.hidden = true;   // 组件不可用：只保留文字状态
+}
+
+function hideAiWaiting() {
+  destroyLeibox(aiHandle);
+  aiHandle = null;
+  const live = $('#theme-ai-live');
+  if (live) {
+    live.hidden = true;
+    live.innerHTML = '';
+  }
 }
 
 /** 让内置 Agent 按自然语言需求生成 CSS：填入编辑器并实时预览，用户确认后保存。 */
@@ -203,8 +238,12 @@ async function generate() {
   if (!want) { toast('请先描述想要的样式', 'error'); return; }
   const status = $('#theme-ai-status');
   const btn = $('#btn-theme-generate');
-  if (status) status.textContent = '正在生成样式…（通常几秒，模型慢时可能半分钟）';
+  if (status) {
+    status.textContent = '正在生成样式…（通常几秒，模型慢时可能半分钟）';
+    delete status.dataset.tone;
+  }
   if (btn) btn.disabled = true;
+  await showAiWaiting();
   try {
     const data = await api.post('/api/theme/generate', {
       request: want,
@@ -213,13 +252,20 @@ async function generate() {
     $('#theme-css').value = data.css || '';
     $('#theme-enabled').checked = true;
     if (syncStyle()) {
-      if (status) status.textContent = withAudit('已生成并预览（尚未保存，点「保存」才持久化）');
+      if (status) {
+        status.textContent = withAudit('已生成并预览（尚未保存，点「保存」才持久化）');
+        status.dataset.tone = 'success';
+      }
       toast('样式已生成并预览', 'success');
     }
   } catch (err) {
-    if (status) status.textContent = `生成失败：${err.message || err}`;
+    if (status) {
+      status.textContent = `生成失败：${err.message || err}`;
+      status.dataset.tone = 'error';
+    }
     reportError(err);
   } finally {
+    hideAiWaiting();
     if (btn) btn.disabled = false;
   }
 }

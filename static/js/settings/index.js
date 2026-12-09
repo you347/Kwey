@@ -5,8 +5,9 @@
  */
 
 import { api, reportError } from '../api.js';
-import { state, emit } from '../state.js';
+import { state, emit, on } from '../state.js';
 import { $, toast, copyText, bindFolderPicker, escapeHtml } from '../utils.js';
+import { mountPixelToggle, destroyLeibox } from '../leibox/index.js';
 import { APP_VERSION } from './schema.js';
 import { initView, renderAll, syncControls, setGroup } from './render.js';
 import { refreshSections } from './registry.js';
@@ -28,27 +29,52 @@ export function initSettings() {
   $('#btn-open-vault')?.addEventListener('click', () => { openSettings({ group: 'files' }); });
   bindFolderPicker('settings-vault-pick', 'settings-vault-path');
   $('#settings-page').addEventListener('keydown', onPageKeydown);
+  bindAppearance();
+  syncAppearance();
+  paintSkinSwatches();
+  ensureThemeToggle();
 }
 
 /** 打开设置：固定从「常规」进入（命令面板 / 工具栏行为一致），并拉一次最新设置。 */
 export async function openSettings(opts = {}) {
   const page = $('#settings-page');
   if (!page) return;
+  cancelClosing(page);
   page.classList.remove('hidden');
   setGroup(opts.group || 'general');
   try {
     state.settings = await api.get('/api/settings');
   } catch { /* 未打开 vault：沿用上次内存快照，控件用 fallback */ }
   syncControls();
+  syncAppearance();
+  paintSkinSwatches();
+  ensureThemeToggle();
   refreshVaultInfo();
   refreshSections();
 }
 
+let closingTimer = null;
+
+function cancelClosing(page) {
+  if (closingTimer) { clearTimeout(closingTimer); closingTimer = null; }
+  page.classList.remove('is-closing');
+}
+
+/** 关闭：先播 160ms 退场，再真正隐藏（reduced-motion 直接收起）。 */
 export function closeSettings() {
   const page = $('#settings-page');
-  if (!page || page.classList.contains('hidden')) return;
-  page.classList.add('hidden');
+  if (!page || page.classList.contains('hidden') || closingTimer) return;
   if (page.contains(document.activeElement)) document.activeElement.blur();
+  const finish = () => {
+    closingTimer = null;
+    page.classList.remove('is-closing');
+    page.classList.add('hidden');
+  };
+  const reduced = typeof matchMedia === 'function'
+    && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) { finish(); return; }
+  page.classList.add('is-closing');
+  closingTimer = setTimeout(finish, 160);
 }
 
 function onPageKeydown(e) {
@@ -171,9 +197,223 @@ const HANDLERS = {
   },
 };
 
+/* -------------------------------------------------- 外观（可视化选择器） */
+
+const SKIN_ORDER = ['ink', 'slate', 'aurora'];
+const SKIN_META = {
+  ink: { name: '纸墨', en: 'Editorial Ink' },
+  slate: { name: '石墨', en: 'Slate' },
+  aurora: { name: '极光', en: 'Aurora' },
+};
+const THEME_META = { light: '亮色', dark: '暗色' };
+/* 快照三套皮肤的关键 token（用当前明暗），色板才是真实配色而非手写色值 */
+const SKIN_TOKENS = ['--bg', '--bg-alt', '--text', '--accent', '--accent-2', '--radius-md'];
+
+const ICON = (name) => `<svg class="icon" aria-hidden="true"><use href="#${name}"></use></svg>`;
+
+let themeToggle = null;
+let themeToggleTask = null;
+let skinPalettes = null;
+
+const prefersReduced = () =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function currentTheme() {
+  const value = (state.settings || {}).theme;
+  return value === 'light' ? 'light' : 'dark';
+}
+
+function currentSkin() {
+  const value = (state.settings || {}).skin;
+  return SKIN_ORDER.includes(value) ? value : 'ink';
+}
+
+/** 视觉控件 → 原生 select 派发 change，统一走 HANDLERS（单一写路径，settings 契约不变）。 */
+function chooseTheme(theme) {
+  const el = $('#settings-theme');
+  if (!el || el.value === theme) return;
+  el.value = theme;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function chooseSkin(skin) {
+  const el = $('#settings-skin');
+  if (!el || el.value === skin) return;
+  el.value = skin;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/** 把 settings 状态同步到可视化控件（打开设置 / 外部切换后调用）。 */
+function syncAppearance() {
+  const theme = currentTheme();
+  const skin = currentSkin();
+  document.querySelectorAll('#settings-page [data-theme-choice]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.themeChoice === theme));
+  });
+  document.querySelectorAll('#settings-page [data-skin-choice]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.skinChoice === skin));
+  });
+  const caption = $('#appearance-theme-caption');
+  if (caption) caption.textContent = `当前：${THEME_META[theme]} · 皮肤「${SKIN_META[skin].name}」`;
+  const themeSelect = $('#settings-theme');
+  if (themeSelect && themeSelect.value !== theme) themeSelect.value = theme;
+  const skinSelect = $('#settings-skin');
+  if (skinSelect && skinSelect.value !== skin) skinSelect.value = skin;
+  if (themeToggle && typeof themeToggle.update === 'function') {
+    try { themeToggle.update({ checked: theme === 'light' }); } catch { /* 组件已销毁 */ }
+  }
+}
+
+/** 依次临时套用三套皮肤，读出各自 token（同一任务内还原，不产生肉眼闪烁）。 */
+function snapshotSkinPalettes() {
+  const root = document.documentElement;
+  const prev = root.dataset.skin;
+  const map = {};
+  try {
+    for (const skin of SKIN_ORDER) {
+      root.dataset.skin = skin;
+      const cs = getComputedStyle(root);
+      const tokens = {};
+      for (const name of SKIN_TOKENS) tokens[name] = cs.getPropertyValue(name).trim();
+      map[skin] = tokens;
+    }
+  } finally {
+    if (prev) root.dataset.skin = prev;
+    else root.removeAttribute('data-skin');
+  }
+  return map;
+}
+
+function paintSkinSwatches() {
+  const previews = document.querySelectorAll('#settings-page .appearance-swatch__preview');
+  if (!previews.length) return;
+  if (!skinPalettes) skinPalettes = snapshotSkinPalettes();
+  previews.forEach((preview) => {
+    const palette = skinPalettes[preview.dataset.preview];
+    if (!palette) return;
+    preview.style.setProperty('--sw-bg', palette['--bg']);
+    preview.style.setProperty('--sw-text', palette['--text']);
+    preview.style.setProperty('--sw-accent', palette['--accent']);
+    preview.style.setProperty('--sw-accent-2', palette['--accent-2']);
+    if (palette['--radius-md']) preview.style.setProperty('--sw-radius', palette['--radius-md']);
+  });
+}
+
+/** 挂载像素日夜开关；失败时回退到分段按钮（设置项绝不消失）。 */
+function ensureThemeToggle() {
+  if (themeToggleTask) return themeToggleTask;
+  const stage = $('#theme-toggle-stage');
+  if (!stage) return Promise.resolve(null);
+  themeToggleTask = (async () => {
+    let handle = null;
+    try {
+      handle = await mountPixelToggle(stage, {
+        /* 组件语义：checked = 白天（太阳），unchecked = 夜晚（月亮） */
+        checked: currentTheme() === 'light',
+        sound: false,
+        width: 420,
+        height: 232,
+        reducedMotion: prefersReduced(),
+        onCheckedChange: (value) => { chooseTheme(value ? 'light' : 'dark'); },
+      });
+    } catch (err) {
+      console.warn('[kwey] 日夜开关挂载失败，回退为分段按钮', err);
+    }
+    themeToggle = handle || null;
+    $('#settings-theme')?.closest('.appearance-theme')?.classList.toggle('is-fallback', !handle);
+    return themeToggle;
+  })();
+  return themeToggleTask;
+}
+
+function remountThemeToggle() {
+  destroyLeibox(themeToggle);
+  themeToggle = null;
+  themeToggleTask = null;
+  const stage = $('#theme-toggle-stage');
+  if (stage) stage.innerHTML = '';
+  return ensureThemeToggle();
+}
+
+function bindAppearance() {
+  const page = $('#settings-page');
+  if (!page) return;
+  page.addEventListener('click', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+    const themeBtn = target.closest('[data-theme-choice]');
+    if (themeBtn) { chooseTheme(themeBtn.dataset.themeChoice); return; }
+    const skinBtn = target.closest('[data-skin-choice]');
+    if (skinBtn) chooseSkin(skinBtn.dataset.skinChoice);
+  });
+  /* 标题栏 / 设置页切换都会走事件总线；皮肤变了要重新取色，故重挂开关 */
+  on('theme-changed', () => {
+    skinPalettes = null;
+    syncAppearance();
+    paintSkinSwatches();
+  });
+  on('skin-changed', () => {
+    skinPalettes = null;
+    paintSkinSwatches();
+    syncAppearance();
+    remountThemeToggle();
+  });
+}
+
 /* ------------------------------------------------------- 复合行（escape hatch） */
 
 const MOUNTS = {
+  /** 外观 · 明暗：像素日夜开关（LeiBox）；原生 select 保留在无障碍层。 */
+  'appearance-theme'(el) {
+    el.innerHTML = `
+      <span class="appearance-block__label">明暗</span>
+      <div class="appearance-theme__stage" id="theme-toggle-stage"></div>
+      <div class="appearance-theme__seg" role="group" aria-label="明暗模式">
+        <button type="button" class="appearance-seg__btn" data-theme-choice="light" aria-pressed="false">
+          ${ICON('i-sun')}<span>亮色</span>
+        </button>
+        <button type="button" class="appearance-seg__btn" data-theme-choice="dark" aria-pressed="false">
+          ${ICON('i-moon')}<span>暗色</span>
+        </button>
+      </div>
+      <p class="appearance-theme__caption" id="appearance-theme-caption"></p>
+      <select id="settings-theme" class="settings-input settings-visually-hidden"
+        data-setting="theme" data-fallback="light" data-action="theme.change"
+        aria-label="主题" tabindex="-1">
+        <option value="light">亮色</option>
+        <option value="dark">暗色</option>
+      </select>`;
+  },
+
+  /** 外观 · 皮肤：三张色板卡；原生 select 保留在无障碍层。 */
+  'appearance-skin'(el) {
+    const swatches = SKIN_ORDER.map((skin) => {
+      const meta = SKIN_META[skin];
+      const motif = skin === 'ink'
+        ? '<span class="sw-rule sw-rule--1"></span><span class="sw-rule sw-rule--2"></span><span class="sw-rule sw-rule--3"></span>'
+        : skin === 'slate'
+          ? '<span class="sw-grid"></span>'
+          : '<span class="sw-orb"></span><span class="sw-orb sw-orb--2"></span>';
+      return `<button type="button" class="appearance-swatch" data-skin-choice="${skin}" aria-pressed="false">
+        <span class="appearance-swatch__preview" data-preview="${skin}" aria-hidden="true">
+          <span class="appearance-swatch__glyph">Aa</span>${motif}
+        </span>
+        <span class="appearance-swatch__name">${meta.name}</span>
+        <span class="appearance-swatch__meta">${meta.en}</span>
+      </button>`;
+    }).join('');
+    el.innerHTML = `
+      <span class="appearance-block__label">皮肤</span>
+      <div class="appearance-swatches" role="group" aria-label="皮肤">${swatches}</div>
+      <select id="settings-skin" class="settings-input settings-visually-hidden"
+        data-setting="skin" data-fallback="ink" data-action="skin.change"
+        aria-label="皮肤" tabindex="-1">
+        <option value="ink">纸墨 Editorial Ink</option>
+        <option value="slate">石墨 Slate</option>
+        <option value="aurora">极光 Aurora</option>
+      </select>`;
+  },
+
   /** vault 绝对路径 + 系统文件夹选择 + 打开。 */
   'vault-row'(el) {
     el.innerHTML = `

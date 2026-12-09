@@ -49,37 +49,47 @@ async function refresh() {
     renderStatus(s);
     maybePoll(s);
   } catch (err) {
-    $('#vector-status').textContent = `状态读取失败：${err.message}`;
+    const statusEl = $('#vector-status');
+    statusEl.textContent = `状态读取失败：${err.message}`;
+    statusEl.dataset.tone = 'error';
   }
 }
 
 function renderStatus(s) {
   const label = s.available ? `${s.backend} · ${s.count} 篇` : '不可用：hybrid 降级为纯 FTS';
-  $('#vector-status').textContent = `${s.enabled ? '已启用' : '未启用'} · ${label}`;
+  const statusEl = $('#vector-status');
+  statusEl.textContent = `${s.enabled ? '已启用' : '未启用'} · ${label}`;
+  statusEl.dataset.tone = s.enabled && s.available ? 'success' : (s.enabled ? 'error' : 'warn');
 
   const model = s.model || {};
   const progress = model.progress || {};
-  const statusEl = $('#vector-model-status');
-  if (statusEl) {
+  const modelEl = $('#vector-model-status');
+  if (modelEl) {
+    delete modelEl.dataset.tone;
     if (model.ready) {
-      statusEl.textContent = `模型已就绪 · ${model.size_mb}MB · 维度 ${model.dim} · ${model.dir}`;
+      modelEl.textContent = `模型已就绪 · ${model.size_mb}MB · 维度 ${model.dim} · ${model.dir}`;
+      modelEl.dataset.tone = 'success';
     } else if (progress.state === 'downloading') {
       const pct = progress.total ? Math.round((progress.downloaded / progress.total) * 100) : 0;
-      statusEl.textContent = `正在下载 ${progress.file || ''} · ${pct}%`;
+      modelEl.textContent = `正在下载 ${progress.file || ''} · ${pct}%`;
+      modelEl.dataset.tone = 'warn';
     } else if (progress.state === 'error') {
-      statusEl.textContent = `下载失败：${progress.error || '未知错误'}（可重试）`;
+      modelEl.textContent = `下载失败：${progress.error || '未知错误'}（可重试）`;
+      modelEl.dataset.tone = 'error';
     } else {
-      statusEl.textContent = `模型未下载（约 ${model.expected_mb || 24}MB）· 点「下载模型」`;
+      modelEl.textContent = `模型未下载（约 ${model.expected_mb || 24}MB）· 点「下载模型」`;
     }
   }
 
   const task = s.task || {};
   if (task.state === 'running') {
-    $('#vector-status').textContent += ` · 重建中 ${task.done}/${task.total || '?'}`;
+    statusEl.textContent += ` · 重建中 ${task.done}/${task.total || '?'}`;
+    statusEl.dataset.tone = 'warn';
   } else if (task.state === 'done' && task.message) {
-    $('#vector-status').textContent += ` · 上次重建：${task.message}`;
+    statusEl.textContent += ` · 上次重建：${task.message}`;
   } else if (task.state === 'error') {
-    $('#vector-status').textContent += ` · 重建失败：${task.message}`;
+    statusEl.textContent += ` · 重建失败：${task.message}`;
+    statusEl.dataset.tone = 'error';
   }
 }
 

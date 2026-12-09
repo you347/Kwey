@@ -26,17 +26,11 @@ export const GROUPS = [
     cards: [
       {
         title: '外观',
+        desc: '明暗与皮肤相互独立：皮肤决定气质与配色，明暗决定纸面明度',
         rows: [
-          {
-            type: 'select', id: 'settings-theme', label: '主题',
-            setting: 'theme', fallback: 'light', action: 'theme.change',
-            options: [['light', '亮色'], ['dark', '暗色']],
-          },
-          {
-            type: 'select', id: 'settings-skin', label: '皮肤',
-            setting: 'skin', fallback: 'ink', action: 'skin.change',
-            options: [['ink', '纸墨 Editorial Ink'], ['slate', '石墨 Slate'], ['aurora', '极光 Aurora']],
-          },
+          /* 可视化选择器：skin / theme 的原始 select 仍保留在 DOM（读写 settings 契约） */
+          { type: 'custom', full: true, mount: 'appearance-theme', className: 'appearance-theme' },
+          { type: 'custom', full: true, mount: 'appearance-skin', className: 'appearance-skin' },
           {
             type: 'slider', id: 'settings-autosave', label: '自动保存延迟',
             setting: 'autosave_delay_ms', fallback: 800, action: 'autosave.change',

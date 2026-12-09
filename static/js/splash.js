@@ -42,12 +42,13 @@ function buildZip() {
   glow.style.transform = `rotate(${angle}rad)`;
 
   const svg = zip.querySelector('svg');
+  // 金属质感用主题 token 上色：三套皮肤 × 明暗下都与裂缝光晕协调
   const defs = `
     <defs>
       <linearGradient id="zip-metal" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#e8edf4"/>
-        <stop offset="0.45" stop-color="#9aa6b6"/>
-        <stop offset="1" stop-color="#5c6878"/>
+        <stop offset="0" style="stop-color: var(--text)"/>
+        <stop offset="0.45" style="stop-color: var(--text-secondary)"/>
+        <stop offset="1" style="stop-color: var(--text-dim)"/>
       </linearGradient>
     </defs>`;
   const teethTop = [];
@@ -55,17 +56,21 @@ function buildZip() {
   const count = Math.ceil(len / TOOTH_PITCH) + 2;
   for (let i = 0; i < count; i += 1) {
     const x = i * TOOTH_PITCH;
-    teethTop.push(`<rect data-i="${i}" x="${x}" y="20" width="13" height="9" rx="2.2" fill="url(#zip-metal)"/>`);
-    teethBottom.push(`<rect data-i="${i}" x="${x + TOOTH_PITCH / 2}" y="38" width="13" height="9" rx="2.2" fill="url(#zip-metal)"/>`);
+    teethTop.push(`<rect data-i="${i}" x="${x}" y="20" width="13" height="9" rx="2.2"
+      fill="url(#zip-metal)" style="opacity: .82"/>`);
+    teethBottom.push(`<rect data-i="${i}" x="${x + TOOTH_PITCH / 2}" y="38" width="13" height="9" rx="2.2"
+      fill="url(#zip-metal)" style="opacity: .82"/>`);
   }
   // 拉头 + 加大命中区（透明 rect，桌面/触屏都易抓取）
   const slider = `
     <g id="zip-slider" transform="translate(-34, 23)">
       <rect x="-24" y="-26" width="96" height="84" fill="transparent" style="pointer-events:all;cursor:grab"/>
       <path d="M0 8 L14 0 L34 6 L34 24 L14 30 L0 22 Z" fill="url(#zip-metal)"/>
-      <rect x="30" y="12" width="4" height="8" rx="1.5" fill="#3d4654"/>
+      <path d="M13 9 L22 12 M13 15 L24 15 M13 21 L22 18"
+        style="stroke: var(--bg); stroke-width: 1.6; fill: none; opacity: .5" stroke-linecap="round"/>
+      <rect x="30" y="12" width="4" height="8" rx="1.5" style="fill: var(--bg)"/>
       <path d="M36 15 h14 a3 3 0 0 1 3 3 v10 a3 3 0 0 1 -3 3 h-8 a3 3 0 0 1 -3 -3 Z"
-            fill="none" stroke="#8b97a8" stroke-width="3.4" stroke-linejoin="round"/>
+            fill="none" style="stroke: var(--text-secondary)" stroke-width="3.4" stroke-linejoin="round"/>
     </g>`;
   svg.innerHTML = `${defs}
     <g id="teeth-top">${teethTop.join('')}</g>
@@ -80,14 +85,31 @@ function buildZip() {
     bottomTeeth: [...svg.querySelectorAll('#teeth-bottom rect')],
     glowEl: glow,
     tipEl: $('#splash-tip'),
+    meterEl: ensureMeter(),
   };
+}
+
+/** 底部进度条（首次构建）：只做视觉反馈，不影响揭幕判定。 */
+function ensureMeter() {
+  const splash = $('#splash');
+  if (!splash) return null;
+  let meter = splash.querySelector('.splash__meter');
+  if (!meter) {
+    meter = document.createElement('div');
+    meter.className = 'splash__meter';
+    meter.setAttribute('aria-hidden', 'true');
+    meter.innerHTML = '<span class="splash__meter-fill"></span>';
+    splash.appendChild(meter);
+  }
+  return meter.querySelector('.splash__meter-fill');
 }
 
 /* ---------------------------------------------------------------- 交互编排 */
 
 /** 交互式拉开：按住拉头拖动；齿按进度分离；松手回弹；拉满揭幕。 */
 function enableInteractiveZip(zip) {
-  const { len, count, angle, sliderEl, hitEl, topTeeth, bottomTeeth, glowEl, tipEl } = zip;
+  const { len, count, angle, sliderEl, hitEl, topTeeth, bottomTeeth, glowEl, tipEl, meterEl } = zip;
+  const splash = $('#splash');
   const dirX = Math.cos(angle);
   const dirY = Math.sin(angle);
   const easing = 'cubic-bezier(0.16, 1, 0.3, 1)';
@@ -118,10 +140,10 @@ function enableInteractiveZip(zip) {
   // 齿状态切换：CSS transition 负责平滑，每帧只翻转个别齿
   const toothOpen = (el, open, row) => {
     if (open) {
-      el.style.opacity = '0.14';
+      el.style.opacity = '0.3';
       el.style.transform = row === 'top'
-        ? 'translateY(-13px) rotate(-5deg)'
-        : 'translateY(13px) rotate(5deg)';
+        ? 'translateY(-16px) rotate(-6deg)'
+        : 'translateY(16px) rotate(6deg)';
     } else {
       el.style.opacity = '';
       el.style.transform = '';
@@ -141,6 +163,7 @@ function enableInteractiveZip(zip) {
     placeSlider(progress, true);
     applyTeeth(progress);
     glowEl.style.opacity = String(0.15 + progress * 0.75);
+    if (meterEl) meterEl.style.width = `${Math.round(progress * 100)}%`;
     if (progress > 0.05 && tipEl) tipEl.classList.add('is-read');
   };
 
@@ -149,6 +172,7 @@ function enableInteractiveZip(zip) {
     dragging = true;
     breathe.cancel();
     hitEl.style.cursor = 'grabbing';
+    splash?.classList.add('is-dragging');
     originX = e.clientX;
     originY = e.clientY;
     dragBase = progress;
@@ -164,6 +188,7 @@ function enableInteractiveZip(zip) {
   const onUp = (e) => {
     if (!dragging) return;
     dragging = false;
+    splash?.classList.remove('is-dragging');
     try { hitEl.releasePointerCapture(e.pointerId); } catch { /* noop */ }
     if (settled) return;
     // 未拉满 → 回弹：拉头滑回起点，齿复位
@@ -171,14 +196,17 @@ function enableInteractiveZip(zip) {
     applyTeeth(START_AT);
     glowEl.style.opacity = '';
     progress = START_AT;
+    if (meterEl) meterEl.style.width = `${Math.round(START_AT * 100)}%`;
     hitEl.style.cursor = 'grab';
   };
 
   function settleOpen() {
     settled = true;
     dragging = false;
+    splash?.classList.remove('is-dragging');
     placeSlider(1, false);
     applyTeeth(1);
+    if (meterEl) meterEl.style.width = '100%';
     if (tipEl) tipEl.classList.add('is-read');
     // 拉头坠落实场
     sliderEl.animate(

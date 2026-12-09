@@ -103,8 +103,10 @@ async function refreshSnapshotStatus() {
     el.textContent = s.available
       ? `git 可用 · 仓库${s.repo ? '已初始化' : '未初始化'} · ${s.count} 条快照`
       : '系统未安装 git，快照不可用';
+    el.dataset.tone = s.available ? 'success' : 'warn';
   } catch (err) {
     el.textContent = `快照状态读取失败：${err.message}`;
+    el.dataset.tone = 'error';
   }
 }
 
