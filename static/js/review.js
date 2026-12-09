@@ -72,18 +72,18 @@ function mountPanel() {
     panelEl.className = 'panel-view hidden';
     panelEl.dataset.panel = 'review';
     panelEl.innerHTML = `
-      <div class="sidebar__section" style="flex:1;min-height:0">
+      <div class="sidebar__section review-section">
         <div class="sidebar__header">
           <span>复习</span>
-          <span id="review-count" class="sidebar__header-actions" style="font-weight:400;color:var(--text-dim)">—</span>
+          <span id="review-count" class="sidebar__header-actions review-count">—</span>
         </div>
-        <div id="review-summary" class="panel-empty" style="padding:0 10px 6px"></div>
-        <div style="height:6px;margin:0 10px 8px;border-radius:3px;background:var(--bg-hover);overflow:hidden">
-          <div id="review-progress" style="height:100%;width:0%;background:var(--success);transition:width .25s"></div>
+        <div id="review-summary" class="panel-empty review-summary"></div>
+        <div class="review-progress-track">
+          <div id="review-progress" class="review-progress-fill"></div>
         </div>
-        <div id="review-list" style="flex:1;min-height:0;overflow-y:auto"></div>
+        <div id="review-list" class="review-list"></div>
       </div>
-      <div class="sidebar__section" style="flex:none;border-top:1px solid var(--border-faint);padding:6px 10px">
+      <div class="sidebar__section review-foot">
         <button id="btn-review-schedule" class="btn btn--mini"
           title="把当前打开的笔记纳入复习（默认 3 天后）">+ 加入复习</button>
       </div>`;
@@ -149,7 +149,7 @@ export async function refreshReview() {
     render(due || [], stats || {});
   } catch (err) {
     if (listEl) {
-      listEl.innerHTML = `<div class="panel-empty" style="padding:6px 10px">复习数据加载失败：${escapeHtml(err.message || String(err))}</div>`;
+      listEl.innerHTML = `<div class="panel-empty review-empty">复习数据加载失败：${escapeHtml(err.message || String(err))}</div>`;
     }
   } finally {
     loading = false;
@@ -173,14 +173,14 @@ function render(items, stats) {
   const pct = total > 0 ? Math.round((doneToday / total) * 100) : 0;
   if (progressEl) {
     progressEl.style.width = `${pct}%`;
-    progressEl.style.background = dueCount > 0 ? 'var(--accent)' : 'var(--success)';
+    progressEl.classList.toggle('is-done', dueCount === 0);
     progressEl.title = `今日进度 ${pct}%（已完成 ${doneToday} / 共 ${total}）`;
   }
 
   if (!listEl) return;
   if (!items.length) {
     listEl.innerHTML = `
-      <div class="panel-empty" style="padding:6px 10px">
+      <div class="panel-empty review-empty">
         没有到期笔记。${scheduled ? '下一次到期会自动出现在这里。' : '点下方按钮把当前笔记加入复习。'}
       </div>`;
     return;
@@ -189,16 +189,16 @@ function render(items, stats) {
   listEl.innerHTML = items.map((item) => {
     const overdue = Number(item.overdue_days) || 0;
     const dueText = overdue > 0 ? `逾期 ${overdue} 天` : '今天到期';
-    const overdueStyle = overdue > 0 ? 'color:var(--broken)' : 'color:var(--text-dim)';
+    const overdueClass = overdue > 0 ? 'review-due review-due--overdue' : 'review-due review-due--today';
     const title = item.title || stripMd(basename(item.path || ''));
     return `
       <div class="result-item" data-path="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}">
         <span class="result-item__title">${escapeHtml(title)}</span>
         <span class="result-item__path">
-          <span style="${overdueStyle}">${escapeHtml(dueText)}</span>
+          <span class="${overdueClass}">${escapeHtml(dueText)}</span>
           · 间隔 ${Number(item.interval) || 1} 天${item.due ? ` · ${escapeHtml(item.due)}` : ''}
         </span>
-        <span style="display:flex;gap:4px;margin-top:6px">
+        <span class="review-actions">
           ${Object.entries(RESULT_LABEL).map(([key, label]) => `
             <button type="button" class="btn btn--mini" data-result="${key}"
               data-path="${escapeHtml(item.path)}">${label}</button>`).join('')}

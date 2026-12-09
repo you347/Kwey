@@ -9,9 +9,9 @@ import { emit } from './state.js';
 import { $, $all, escapeHtml, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { openCapture } from './capture.js';
+import { showBusy } from './organize.js';
 
 export const COMMAND_ID = 'inbox.open';
-const STYLE_ID = 'inbox-style';
 
 const ib = {
   open: false,
@@ -64,6 +64,7 @@ async function suggest() {
   if (ib.busy || !ib.items.length) return;
   ib.busy = true;
   dom.headStatus.textContent = 'AI 正在读收件箱…';
+  const busy = showBusy(dom.body, 'AI 正在读收件箱…');
   try {
     const data = await api.post('/api/inbox/suggest', {});
     const byPath = new Map((data.items || []).map((item) => [item.path, item]));
@@ -75,11 +76,14 @@ async function suggest() {
       if (hit) item.suggestion = hit;
     }
     dom.headStatus.textContent = data.ai ? 'AI 建议已就绪（可逐条修改）' : (data.message || '已生成规则建议');
+    busy.destroy();
     render();
     if (!data.ai) toast(data.message || 'AI 未配置，已给出规则建议', 'info', 4000);
   } catch (err) {
+    busy.destroy();
     dom.headStatus.textContent = '';
     toast(`整理建议失败：${err.message}`, 'error');
+    render();
   } finally {
     ib.busy = false;
   }
@@ -131,7 +135,7 @@ function render() {
   dom.body.innerHTML = `<div class="ib-list">${rows}</div>`;
   dom.foot.innerHTML = `
     <span class="ib-count">已选 ${ib.selected.size} / ${ib.items.length}</span>
-    <span style="flex:1"></span>
+    <span class="ib-foot__spacer"></span>
     <button class="btn btn--mini" id="ib-all" type="button">全选/全不选</button>
     <button class="btn btn--primary btn--mini" id="ib-apply" type="button">应用整理</button>`;
 
@@ -179,12 +183,11 @@ async function apply() {
 /* ------------------------------------------------------------------ DOM */
 function ensureDom() {
   if (dom) return;
-  injectStyle();
   const overlay = document.createElement('div');
   overlay.id = 'overlay-inbox';
   overlay.className = 'overlay hidden';
   overlay.innerHTML = `
-    <div id="inbox-panel" class="overlay__panel" style="width:min(860px,94vw);height:min(80vh,800px);max-height:none;display:flex;flex-direction:column;padding:0;overflow:hidden">
+    <div id="inbox-panel" class="overlay__panel">
       <div class="ib-head">
         <svg class="icon" aria-hidden="true"><use href="#i-folder-open"/></svg>
         <span class="ib-title">AI 收件箱</span>
@@ -210,35 +213,3 @@ function ensureDom() {
   });
 }
 
-function injectStyle() {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = `
-.ib-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px;
-  border-bottom: 1px solid var(--border); flex: none; }
-.ib-title { font-weight: 600; font-size: var(--fs-md); }
-.ib-head__status { font-size: var(--fs-xs); color: var(--text-dim); }
-.ib-head__actions { margin-left: auto; display: flex; gap: 6px; }
-.ib-body { flex: 1; overflow: auto; }
-.ib-foot { flex: none; padding: 8px 12px; border-top: 1px solid var(--border-faint);
-  display: flex; gap: 8px; align-items: center; font-size: var(--fs-xs); color: var(--text-dim); }
-.ib-list { display: flex; flex-direction: column; }
-.ib-row { display: flex; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-faint); }
-.ib-row.is-checked { background: var(--accent-faint); }
-.ib-check { margin-top: 8px; flex: none; }
-.ib-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.ib-line { display: flex; gap: 8px; align-items: center; }
-.ib-title { flex: 1; min-width: 0; }
-.ib-folder { width: 160px; flex: none; }
-.ib-tags { flex: 1; min-width: 0; }
-.ib-path { font-size: var(--fs-xs); color: var(--text-dim); max-width: 42%;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-summary { font-size: var(--fs-xs); color: var(--text-dim); line-height: 1.6; }
-.ib-reason { opacity: .75; }
-.ib-empty { padding: 56px 24px; text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
-.ib-empty h3 { color: var(--text); margin: 0 0 8px; font-size: var(--fs-md); }
-.ib-empty p { max-width: 420px; margin: 0 auto 14px; line-height: 1.7; }
-`;
-  document.head.appendChild(style);
-}

@@ -10,9 +10,9 @@ import { emit } from './state.js';
 import { $, $all, escapeHtml, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { askConfirm, askText } from './dialog.js';
+import { showBusy } from './organize.js';
 
 export const COMMAND_ID = 'diagnose.open';
-const STYLE_ID = 'diagnose-style';
 
 const ds = { open: false, data: null, loading: false, prevFocus: null, expanded: {} };
 let dom = null;
@@ -43,12 +43,14 @@ function close() {
 async function runScan() {
   if (ds.loading) return;
   ds.loading = true;
-  dom.body.innerHTML = '<div class="ds-empty">正在扫描索引…</div>';
+  const busy = showBusy(dom.body, '正在扫描索引…');
   try {
     const data = await api.get('/api/diagnose', { deep: '1' });
     ds.data = data;
+    busy.destroy();
     render();
   } catch (err) {
+    busy.destroy();
     dom.body.innerHTML = `<div class="ds-empty">扫描失败：${escapeHtml(err.message)}</div>`;
   } finally {
     ds.loading = false;
@@ -105,11 +107,10 @@ function scoreRing(score, grade) {
   const r = 34;
   const c = 2 * Math.PI * r;
   const filled = (score / 100) * c;
-  const color = { excellent: 'var(--ok, #37b26c)', good: 'var(--accent)', fair: '#d9a441', poor: 'var(--danger, #e5484d)' }[grade] || 'var(--accent)';
   return `<svg class="ds-ring" viewBox="0 0 88 88" role="img" aria-label="健康分 ${score}">
     <circle cx="44" cy="44" r="${r}" class="ds-ring__bg"/>
-    <circle cx="44" cy="44" r="${r}" class="ds-ring__fg"
-      style="stroke:${color};stroke-dasharray:${filled.toFixed(1)} ${(c - filled).toFixed(1)}"/>
+    <circle cx="44" cy="44" r="${r}" class="ds-ring__fg ds-ring__fg--${escapeHtml(grade || 'good')}"
+      stroke-dasharray="${filled.toFixed(1)} ${(c - filled).toFixed(1)}"/>
     <text x="44" y="49" text-anchor="middle" class="ds-ring__num">${score}</text>
   </svg>`;
 }
@@ -183,12 +184,11 @@ async function applyFix(body, btn) {
 /* ------------------------------------------------------------------ DOM */
 function ensureDom() {
   if (dom) return;
-  injectStyle();
   const overlay = document.createElement('div');
   overlay.id = 'overlay-diagnose';
   overlay.className = 'overlay hidden';
   overlay.innerHTML = `
-    <div id="diagnose-panel" class="overlay__panel" style="width:min(920px,94vw);height:min(82vh,820px);max-height:none;display:flex;flex-direction:column;padding:0;overflow:hidden">
+    <div id="diagnose-panel" class="overlay__panel ds-panel">
       <div class="ds-head">
         <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
         <span class="ds-title">知识体检</span>
@@ -209,53 +209,3 @@ function ensureDom() {
   });
 }
 
-function injectStyle() {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = `
-.ds-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px;
-  border-bottom: 1px solid var(--border); flex: none; }
-.ds-title { font-weight: 600; font-size: var(--fs-md); }
-.ds-head__actions { margin-left: auto; display: flex; gap: 6px; }
-.ds-body { flex: 1; overflow: auto; padding: 14px 16px 18px; }
-.ds-empty { padding: 60px 20px; text-align: center; color: var(--text-dim); }
-.ds-hero { display: flex; gap: 18px; align-items: center; padding: 4px 2px 14px; }
-.ds-ring { width: 88px; height: 88px; flex: none; }
-.ds-ring__bg { fill: none; stroke: var(--border-faint); stroke-width: 8; }
-.ds-ring__fg { fill: none; stroke-width: 8; stroke-linecap: round;
-  transform: rotate(-90deg); transform-origin: 44px 44px; transition: stroke-dasharray .5s ease; }
-.ds-ring__num { fill: var(--text); font-size: 22px; font-weight: 700; }
-.ds-hero__text h3 { margin: 0 0 4px; font-size: var(--fs-md); }
-.ds-hero__text p { margin: 0 0 8px; color: var(--text-dim); font-size: var(--fs-xs); }
-.ds-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.ds-chip { font-size: var(--fs-xs); padding: 2px 8px; border-radius: 999px;
-  background: var(--bg-panel); border: 1px solid var(--border-faint); color: var(--text-dim); }
-.ds-chip b { color: var(--text); margin-left: 4px; }
-.ds-chip--ok { opacity: .55; }
-.ds-chip--error { border-color: var(--danger, #e5484d); }
-.ds-chip--warn { border-color: #d9a441; }
-.ds-issues { display: flex; flex-direction: column; gap: 10px; }
-.ds-issue { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-panel); }
-.ds-issue__head { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
-  border-bottom: 1px solid var(--border-faint); font-size: var(--fs-sm); }
-.ds-issue__label { font-weight: 600; }
-.ds-issue__count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.ds-issue__ratio { color: var(--text-dim); font-size: var(--fs-xs); margin-right: auto; }
-.ds-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); flex: none; }
-.ds-dot--error { background: var(--danger, #e5484d); }
-.ds-dot--warn { background: #d9a441; }
-.ds-dot--info { background: var(--accent); }
-.ds-rows { max-height: 260px; overflow: auto; }
-.ds-row { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px;
-  border-bottom: 1px solid var(--border-faint); cursor: pointer; font-size: var(--fs-xs); }
-.ds-row:last-child { border-bottom: 0; }
-.ds-row:hover { background: var(--bg-hover, rgba(127,127,127,.07)); }
-.ds-row__title { color: var(--text); white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; max-width: 46%; }
-.ds-row__detail { color: var(--text-dim); margin-left: auto; text-align: right;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ds-row--empty { color: var(--text-dim); cursor: default; justify-content: center; }
-`;
-  document.head.appendChild(style);
-}

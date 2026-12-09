@@ -56,10 +56,15 @@ async function preview() {
   let body;
   try { body = buildBody(); } catch (err) { toast(err.message, 'error'); return; }
   const box = $('#organize-diffs');
-  box.innerHTML = '<div class="panel-empty">正在计算 diff…</div>';
-  const data = await api.post('/api/agent/organize/preview', body);
-  lastOps = data.ops || [];
-  renderDiffs(data);
+  const busy = showBusy(box, '正在计算 diff…');
+  try {
+    const data = await api.post('/api/agent/organize/preview', body);
+    lastOps = data.ops || [];
+    busy.destroy();
+    renderDiffs(data);
+  } finally {
+    busy.destroy();
+  }
 }
 
 function renderDiffs(data) {
@@ -97,4 +102,51 @@ async function apply() {
   emit('tree-refresh');
   // 重新装载当前笔记，让编辑器/预览/反链与磁盘一致
   emit('open-note', state.activePath);
+}
+
+/**
+ * 统一的耗时等待态：LeiBox 点阵动画 + aria-live 文案并存。
+ * 组件按需动态加载（不在启动路径上），组件缺失时仅保留文字，语义不降级。
+ * @returns {{setText: (text: string) => void, destroy: () => void}}
+ */
+export function showBusy(target, text) {
+  const box = document.createElement('div');
+  box.className = 'km-wait';
+  box.setAttribute('role', 'status');
+  box.setAttribute('aria-live', 'polite');
+
+  const stage = document.createElement('div');
+  stage.className = 'km-wait__stage';
+  const label = document.createElement('p');
+  label.className = 'km-wait__text';
+  label.textContent = text;
+  box.append(stage, label);
+  target.replaceChildren(box);
+  requestAnimationFrame(() => {
+    try { box.scrollIntoView({ block: 'nearest' }); } catch { /* 非滚动容器 */ }
+  });
+
+  let mod = null;
+  let handle = null;
+  let dead = false;
+  import('./leibox/index.js')
+    .then(async (m) => {
+      mod = m;
+      if (dead) return;
+      handle = await m.mountAiGenerating(stage, {
+        reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      });
+      if (dead && handle) m.destroyLeibox(handle);
+    })
+    .catch(() => { /* 组件不可用时保留文字 */ });
+
+  return {
+    setText(next) { label.textContent = next; },
+    destroy() {
+      if (dead) return;
+      dead = true;
+      if (mod && handle) mod.destroyLeibox(handle);
+      handle = null;
+    },
+  };
 }

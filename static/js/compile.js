@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { emit } from './state.js';
 import { $, escapeHtml, toast } from './utils.js';
 import { registerCommand } from './palette.js';
+import { showBusy } from './organize.js';
 
 export const COMPILE_COMMAND_ID = 'compile.open';
 
@@ -23,6 +24,8 @@ export function initCompile() {
 
   const overlay = $('#overlay-compile');
   if (!overlay) return; // 浮层 HTML 尚未接入时静默降级，不影响其它模块
+  $('#compile-status')?.setAttribute('role', 'status');
+  $('#compile-status')?.setAttribute('aria-live', 'polite');
   $('#btn-compile-close').addEventListener('click', closeCompile);
   overlay.addEventListener('mousedown', (e) => {
     if (e.target === overlay) closeCompile();
@@ -76,13 +79,18 @@ function buildBody() {
 async function preview() {
   const box = $('#compile-diffs');
   $('#compile-status').textContent = '正在生成预演…';
-  box.innerHTML = '<div class="panel-empty">正在计算 diff…</div>';
-  const data = await api.post('/api/compile/preview', buildBody());
-  lastOps = data.ops || [];
-  lastDiffs = data.diffs || [];
-  renderReport(data.report || {});
-  renderDiffs();
-  $('#compile-status').textContent = `预演完成：${lastDiffs.length} 项变更，尚未写盘`;
+  const busy = showBusy(box, '正在计算 diff…');
+  try {
+    const data = await api.post('/api/compile/preview', buildBody());
+    lastOps = data.ops || [];
+    lastDiffs = data.diffs || [];
+    busy.destroy();
+    renderReport(data.report || {});
+    renderDiffs();
+    $('#compile-status').textContent = `预演完成：${lastDiffs.length} 项变更，尚未写盘`;
+  } finally {
+    busy.destroy();
+  }
 }
 
 function renderReport(report) {
@@ -137,8 +145,15 @@ async function apply() {
 }
 
 async function refreshHealth() {
-  const data = await api.get('/api/compile/health');
-  renderHealth(data);
+  const box = $('#compile-health');
+  const busy = showBusy(box, '正在读取库体检…');
+  try {
+    const data = await api.get('/api/compile/health');
+    busy.destroy();
+    renderHealth(data);
+  } finally {
+    busy.destroy();
+  }
 }
 
 function renderHealth(data) {

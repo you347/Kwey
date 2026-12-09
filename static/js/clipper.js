@@ -166,21 +166,21 @@ function renderPreview(data) {
   const md = String(data.markdown || '');
   const shown = md.length > PREVIEW_CHARS ? `${md.slice(0, PREVIEW_CHARS)}\n\n…（预览截断，完整 ${md.length} 字将写入笔记）` : md;
   const exists = data.existing_path
-    ? `<span style="color:var(--accent)">已剪藏过该链接，保存将原地更新 ${escapeHtml(data.existing_path)}</span>`
+    ? `<span class="clip-line--accent">已剪藏过该链接，保存将原地更新 ${escapeHtml(data.existing_path)}</span>`
     : `将写入 <code>${escapeHtml(data.suggested_path || '')}</code>`;
   previewEl.innerHTML = `
-    <div style="padding:8px 10px 4px">
-      <div style="font-weight:600;font-size:var(--fs-sm)">${escapeHtml(data.title || '（无标题）')}</div>
-      <div class="result-item__path" style="margin:2px 0 6px">${escapeHtml(data.source || '')}</div>
-      <div class="result-item__path">${exists}</div>
-      ${(data.tags && data.tags.length) ? `<div class="result-item__path">标签：${data.tags.map((t) => escapeHtml(t)).join(' · ')}</div>` : ''}
+    <div class="clip-meta">
+      <div class="clip-title">${escapeHtml(data.title || '（无标题）')}</div>
+      <div class="result-item__path clip-line">${escapeHtml(data.source || '')}</div>
+      <div class="result-item__path clip-line">${exists}</div>
+      ${(data.tags && data.tags.length) ? `<div class="result-item__path clip-line">标签：${data.tags.map((t) => escapeHtml(t)).join(' · ')}</div>` : ''}
     </div>
-    <pre style="white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.6;background:var(--code-bg);padding:10px;border-radius:6px;margin:0 10px 10px;max-height:44vh;overflow:auto">${escapeHtml(shown)}</pre>`;
+    <pre class="clip-pre">${escapeHtml(shown)}</pre>`;
 }
 
 function renderError(err) {
   if (!previewEl) return;
-  previewEl.innerHTML = `<div class="panel-empty" style="padding:8px 10px">抓取失败：${escapeHtml(err.message || String(err))}</div>`;
+  previewEl.innerHTML = `<div class="panel-empty clip-error">抓取失败：${escapeHtml(err.message || String(err))}</div>`;
 }
 
 function setBusy(flag, status) {

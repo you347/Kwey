@@ -9,12 +9,14 @@ import { authHeaders, renewToken, reportError } from './api.js';
 import { emit } from './state.js';
 import { $, escapeHtml, toast } from './utils.js';
 import { registerCommand } from './palette.js';
+import { showBusy } from './organize.js';
 
 let initialized = false;
 let history = [];   // [{question, answer, sources, used_provider, hallucinated}]
 let asking = false;
 let aborter = null;      // 当前流式请求：停止按钮 / 关闭浮层都会 abort
 let renderTimer = null;  // 增量答案的节流渲染
+let waitHandles = [];    // 当前挂载中的「等待生成」动画（重建列表时统一销毁）
 
 const EMPTY_HINT = '<div class="panel-empty">输入问题，从你的知识库找答案；引用可点击直达笔记。</div>';
 
@@ -66,6 +68,9 @@ export function initRag() {
   if (initialized) return;
   initialized = true;
 
+  // index.html 属共享文件：仅在运行时摘掉内联的滚动样式，视觉交给 modules.css。
+  $('#rag-history')?.removeAttribute('style');
+
   const stop = ensureStopButton();
   stop?.addEventListener('click', () => { if (aborter) aborter.abort(); });
 
@@ -98,6 +103,7 @@ export function openRag() {
 export function closeRag() {
   // 关闭面板 = 放弃本轮生成：断开请求，服务端生成器随之被取消
   if (aborter) { try { aborter.abort(); } catch { /* 已结束 */ } }
+  clearWaits();
   $('#overlay-rag')?.classList.add('hidden');
 }
 
@@ -125,13 +131,15 @@ function turnHtml(h, idx) {
   const badge = h.streaming
     ? '正在生成…'
     : (h.used_provider ? 'AI 生成' : '检索摘录');
+  const waiting = !!h.streaming && !h.answer;
   const answer = h.answer || '正在检索与生成…';
   return `
-    <div class="rag-turn" data-idx="${idx}">
+    <div class="rag-turn${h.streaming ? ' rag-turn--streaming' : ''}" data-idx="${idx}">
       <div class="rag-turn__q">${escapeHtml(h.question)}</div>
       <div class="rag-turn__a">
         <div class="rag-turn__badge ${h.used_provider ? 'rag-turn__badge--ai' : ''}">${badge}</div>
-        <div class="rag-turn__text">${renderAnswer(answer, h.hallucinated || [])}</div>
+        <div class="rag-turn__text"${waiting ? ' hidden' : ''}>${renderAnswer(answer, h.hallucinated || [])}</div>
+        ${waiting ? '<div class="rag-turn__wait" data-rag-wait></div>' : ''}
         ${(h.hallucinated || []).length ? `<div class="rag-turn__warn">已剔除 ${h.hallucinated.length} 条无依据引用</div>` : ''}
         ${h.sources?.length ? `<details class="rag-turn__sources"><summary>${h.sources.length} 条来源</summary><ul>${h.sources.map((s) => `<li><button class="rag-cite" data-path="${escapeHtml(s.path)}">${escapeHtml(s.title || s.path)}</button>${sourceBadge(s)}</li>`).join('')}</ul></details>` : ''}
       </div>
@@ -147,15 +155,29 @@ function bindCitations(box) {
   });
 }
 
+function clearWaits() {
+  for (const handle of waitHandles) handle.destroy();
+  waitHandles = [];
+}
+
+/** 为「等待生成」的轮次挂载 LeiBox 动画；文字保留在 aria-live 区域。 */
+function mountWaits(box) {
+  for (const el of box.querySelectorAll('[data-rag-wait]')) {
+    waitHandles.push(showBusy(el, '正在检索与生成…'));
+  }
+}
+
 function renderHistory(stick = true) {
   const box = $('#rag-history');
   if (!box) return;
+  clearWaits();
   if (!history.length) {
     box.innerHTML = EMPTY_HINT;
     return;
   }
   box.innerHTML = history.map((h, idx) => turnHtml(h, idx)).join('');
   bindCitations(box);
+  mountWaits(box);
   if (stick) box.scrollTop = box.scrollHeight;
 }
 
@@ -167,11 +189,18 @@ function updateTurn(idx) {
   const el = box.querySelector(`.rag-turn[data-idx="${idx}"]`);
   if (!el) { renderHistory(false); return; }
   const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  el.classList.toggle('rag-turn--streaming', !!h.streaming);
   const textEl = el.querySelector('.rag-turn__text');
   const badge = el.querySelector('.rag-turn__badge');
   if (textEl) {
-    textEl.innerHTML = renderAnswer(h.answer || '正在检索与生成…', h.hallucinated || []);
-    bindCitations(textEl);
+    if (h.answer) {
+      // 首个增量到达：撤掉等待动画，露出正在流式写入的正文
+      clearWaits();
+      el.querySelectorAll('[data-rag-wait]').forEach((node) => node.remove());
+      textEl.hidden = false;
+      textEl.innerHTML = renderAnswer(h.answer, h.hallucinated || []);
+      bindCitations(textEl);
+    }
   }
   if (badge) {
     badge.textContent = h.streaming ? '正在生成…' : (h.used_provider ? 'AI 生成' : '检索摘录');
@@ -275,6 +304,7 @@ async function ask() {
   } finally {
     if (renderTimer) { window.clearTimeout(renderTimer); renderTimer = null; }
     if (history[idx]) history[idx].streaming = false;
+    clearWaits();
     const box = $('#rag-history');
     const stick = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
     renderHistory(stick);

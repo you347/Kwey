@@ -74,27 +74,27 @@ function ensureDom() {
       <div id="memory-body" class="overlay__results">
         <div id="memory-file" class="settings-muted"></div>
         <div id="memory-list"></div>
-        <div style="padding:10px 14px 0;display:flex;flex-direction:column;gap:6px">
+        <div class="mem-add">
           <textarea id="memory-editor" rows="3" placeholder="新增一条记忆，例如：用户偏好先给结论再解释"></textarea>
-          <div style="display:flex;gap:8px;align-items:center">
-            <label style="display:flex;gap:6px;align-items:center;font-size:12px">
+          <div class="mem-inline">
+            <label class="mem-label">
               权重
-              <input id="memory-weight" type="number" min="0.05" max="5" step="0.1" value="1" style="width:80px"/>
+              <input id="memory-weight" class="mem-num" type="number" min="0.05" max="5" step="0.1" value="1"/>
             </label>
             <button id="btn-memory-save" class="btn btn--primary btn--mini" type="button">添加条目</button>
             <button id="btn-memory-cancel" class="btn btn--mini hidden" type="button">取消编辑</button>
           </div>
         </div>
-        <div style="padding:10px 14px 14px;border-top:1px solid var(--border-faint);margin-top:10px">
-          <div style="display:flex;gap:8px;align-items:center">
-            <label style="display:flex;gap:6px;align-items:center;font-size:12px">
+        <div class="mem-preview-wrap">
+          <div class="mem-inline">
+            <label class="mem-label">
               注入预算
-              <input id="memory-budget" type="number" min="200" max="20000" step="200" value="4000" style="width:110px"/>
+              <input id="memory-budget" class="mem-num mem-num--budget" type="number" min="200" max="20000" step="200" value="4000"/>
             </label>
             <button id="btn-memory-preview" class="btn btn--mini" type="button">注入预览</button>
             <span id="memory-preview-stats" class="settings-muted"></span>
           </div>
-          <pre id="memory-preview" style="max-height:220px;overflow:auto;white-space:pre-wrap;font-size:12px;margin:8px 0 0"></pre>
+          <pre id="memory-preview" class="mem-preview"></pre>
         </div>
       </div>
       <div class="overlay__hint">
@@ -214,7 +214,7 @@ function render() {
         ${escapeHtml(entry.category || '')} · 权重 ${Number(entry.weight).toFixed(2)} · 分数 ${Number(entry.score || 0).toFixed(2)}
         · ${escapeHtml(String(entry.last_used || '').slice(0, 10))} · ${escapeHtml(entry.source || 'manual')}
       </span>
-      <span style="display:flex;gap:6px;margin-top:2px">
+      <span class="mem-entry-actions">
         <button type="button" class="panel-list__action" data-act="edit">编辑</button>
         <button type="button" class="panel-list__action" data-act="del">删除</button>
       </span>
