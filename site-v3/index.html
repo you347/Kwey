@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kwey · 笔记是文件，Agent 是同事</title>
+<meta name="description" content="Kwey 是本地优先、Agent 原生的个人知识库。磁盘 Markdown 是唯一事实源，29 个 MCP 工具对外开放，写入走 diff 确认与 git 快照。Windows 桌面，离线可用。">
+<meta name="theme-color" content="#121417">
+<meta property="og:title" content="Kwey · 笔记是文件，Agent 是同事">
+<meta property="og:description" content="本地优先的个人知识库。删掉索引也不会丢一个字；29 个 MCP 工具开放给任意 Agent，写入必须确认。">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="css/tokens.css?v=0.7.6">
+<link rel="stylesheet" href="css/base.css?v=0.7.6">
+<link rel="stylesheet" href="css/components.css?v=0.7.6">
+</head>
+<body>
+
+<a class="skip" href="#main">跳到主要内容</a>
+
+<!-- ==================== 顶栏 ==================== -->
+<header class="masthead">
+  <div class="masthead__inner">
+    <a class="brand" href="#top" aria-label="Kwey 首页">
+      <span class="brand__mark" aria-hidden="true"></span>
+      <span class="brand__word">Kwey</span>
+      <span class="brand__ver">v0.5.0</span>
+    </a>
+
+    <nav class="masthead__nav" aria-label="主导航">
+      <a class="masthead__link" href="#axioms">凭什么可信</a>
+      <a class="masthead__link" href="#agent">Agent 接口</a>
+      <a class="masthead__link" href="#features">能做什么</a>
+      <a class="masthead__link" href="#craft">视觉体系</a>
+      <a class="masthead__link" href="#start">开始用</a>
+    </nav>
+
+    <div class="masthead__tools">
+      <button class="kbd-hint" id="open-palette" aria-label="打开命令面板">
+        <kbd>Ctrl</kbd><kbd>K</kbd>
+      </button>
+      <button class="icon-btn" id="theme-toggle" aria-label="切换到浅色主题" aria-pressed="false" title="切换明暗主题">
+        <svg id="ico-theme" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<span id="top"></span>
+
+<!-- ==================== 首屏 ==================== -->
+<section class="hero">
+  <div class="wrap">
+    <div class="hero__grid">
+
+      <div class="hero__copy">
+        <div class="hero__meta">
+          <span class="hero__badge"><span class="dot" aria-hidden="true"></span>本地优先 · 无需联网</span>
+          <span class="tag">Windows 桌面</span>
+        </div>
+
+        <h1>笔记是<em>文件</em>，<br>Agent 是<em>同事</em>。</h1>
+
+        <p class="hero__lead">
+          Kwey 把你写的每一条笔记都保存成文件夹里的普通 Markdown。
+          <strong>删掉它的索引库，内容一个字都不会少。</strong>
+          同一份内容又以 29 个 MCP 工具开放给任意 Agent —— 但 Agent 想改东西，
+          得先给你看 diff，点过确认才落盘，落过盘还能按时间线回滚。
+        </p>
+
+        <div class="hero__actions">
+          <a class="btn btn--primary" href="#start">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            下载 Windows 版
+          </a>
+          <a class="btn btn--ghost" href="#agent">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17 10 11 4 5"/><path d="M12 19h8"/></svg>
+            看 Agent 怎么接
+          </a>
+        </div>
+
+        <div class="hero__facts">
+          <div>
+            <span class="fact__num">29</span>
+            <span class="fact__label">个 MCP 工具</span>
+          </div>
+          <div>
+            <span class="fact__num">&lt;200<span style="font-size:.6em">ms</span></span>
+            <span class="fact__label">千篇笔记全文检索</span>
+          </div>
+          <div>
+            <span class="fact__num">1500<span style="font-size:.55em">+</span></span>
+            <span class="fact__label">条自动化测试</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 应用窗口复刻 -->
+      <div class="hero__stage">
+        <div class="window">
+          <div class="window__bar">
+            <div class="window__dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span class="window__title" id="win-title">D:\我的知识库 — Kwey</span>
+            <div class="window__tabs" role="tablist" aria-label="演示视图">
+              <button class="wtab" role="tab" aria-selected="true" data-demo="note">笔记</button>
+              <button class="wtab" role="tab" aria-selected="false" data-demo="graph">图谱</button>
+              <button class="wtab" role="tab" aria-selected="false" data-demo="health">体检</button>
+            </div>
+          </div>
+
+          <div class="window__body">
+
+            <!-- 笔记 -->
+            <div class="demo-panel is-live" data-panel="note" role="tabpanel">
+              <aside class="demo-tree" id="demo-tree">
+                <div class="demo-tree__head">notes /</div>
+                <ul>
+                  <li class="is-open" data-note="plan"><i></i>2026 计划.md</li>
+                  <li data-note="weekly"><i></i>周复盘.md</li>
+                  <li><i></i>读书</li>
+                  <li class="depth" data-note="deep"><i></i>深度工作.md</li>
+                  <li class="depth" data-note="cards"><i></i>卡片笔记法.md</li>
+                  <li><i></i>项目</li>
+                  <li class="depth" data-note="milestone"><i></i>kwey 里程碑.md</li>
+                  <li class="depth" data-note="compile"><i></i>知识编译.md</li>
+                  <li class="depth" data-note="silence"><i></i>沉默的笔记.md</li>
+                </ul>
+                <div class="demo-tree__head demo-tree__head--gap">inbox /</div>
+                <ul>
+                  <li data-note="idea"><i></i>1128 一个想法.md</li>
+                </ul>
+              </aside>
+
+              <div class="demo-page">
+                <span class="demo-page__crumb" id="demo-crumb">notes / 2026 计划.md</span>
+                <p class="demo-page__title" id="demo-title">2026 计划</p>
+
+                <div class="demo-page__props" id="demo-props">
+                  <span class="prop"><b>tags:</b> <span class="hash">#计划/年度</span></span>
+                  <span class="prop"><b>created:</b> 2026-01-04</span>
+                  <span class="prop"><b>review_due:</b> 2026-12-08</span>
+                </div>
+
+                <p id="demo-body">
+                  今年的主线只有一件事：把零散输入变成可复用的结构。
+                  具体做法参考 <span class="wl" data-goto="cards">[[卡片笔记法]]</span>，
+                  每周复盘挂在 <span class="wl" data-goto="deep">[[深度工作]]</span> 里。
+                  <span class="hl">不追求笔记数量，只追求被重新打开的次数。</span>
+                </p>
+
+                <div class="demo-page__status">
+                  <span class="status-dot" id="idx-dot"></span>
+                  <span id="idx-text">索引就绪 · 1,264 篇 · 3,891 条链接</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 图谱：可拖拽力导向（JS 绘制） -->
+            <div class="demo-panel" data-panel="graph" role="tabpanel">
+              <div class="demo-graph">
+                <div class="demo-graph__stage">
+                  <svg class="demo-graph__svg" id="graph-svg" viewBox="0 0 480 300" role="application"
+                       aria-label="知识图谱：可拖拽节点，点击节点在笔记视图打开对应笔记"></svg>
+                </div>
+                <p class="demo-graph__legend">
+                  <span>· 拖拽节点重新布局</span>
+                  <span>· 点击节点打开笔记</span>
+                  <span>· 节点大小 = 关联数量</span>
+                </p>
+              </div>
+            </div>
+
+            <!-- 体检 -->
+            <div class="demo-panel" data-panel="health" role="tabpanel">
+              <div class="demo-health">
+                <div class="demo-health__score">
+                  <span class="demo-health__num">82</span>
+                  <span class="demo-health__unit">健康分 / 100 · 1,264 篇笔记</span>
+                </div>
+
+                <ul class="demo-health__bars">
+                  <li>
+                    <span class="bar__name">孤立笔记</span>
+                    <span class="bar__track"><i class="bar__fill" style="--w:34%;--c:var(--danger)"></i></span>
+                    <span class="bar__num">17</span>
+                  </li>
+                  <li>
+                    <span class="bar__name">断链</span>
+                    <span class="bar__track"><i class="bar__fill" style="--w:12%;--c:var(--warning)"></i></span>
+                    <span class="bar__num">4</span>
+                  </li>
+                  <li>
+                    <span class="bar__name">近重复</span>
+                    <span class="bar__track"><i class="bar__fill" style="--w:8%;--c:var(--teal)"></i></span>
+                    <span class="bar__num">3 组</span>
+                  </li>
+                  <li>
+                    <span class="bar__name">无标签</span>
+                    <span class="bar__track"><i class="bar__fill" style="--w:46%;--c:var(--ink-3)"></i></span>
+                    <span class="bar__num">29</span>
+                  </li>
+                </ul>
+
+                <p class="demo-health__note">
+                  修复动作全部走统一写路径：空笔记进回收站、断链降级纯文本、批量补标签。<br>
+                  体检本身只读 —— 不点「修复」它一个字都不改。
+                </p>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- 记忆点：删索引实验 -->
+          <div class="experiment">
+            <span class="experiment__label">试一试</span>
+            <button class="experiment__btn" id="nuke-btn">
+              <svg viewBox="0 0 24 24" style="width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+              删掉索引库 .kwey/
+            </button>
+            <span class="experiment__readout" id="nuke-out">索引与内容分离 —— 点一下看会发生什么。</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 关键词跑马灯 ==================== -->
+<div class="rail" aria-hidden="true">
+  <div class="rail__track" id="rail-track">
+    <div class="rail__item">磁盘 Markdown</div>
+    <div class="rail__item">统一写路径</div>
+    <div class="rail__item">MCP stdio</div>
+    <div class="rail__item">Streamable HTTP</div>
+    <div class="rail__item">diff 确认</div>
+    <div class="rail__item">git 快照回滚</div>
+    <div class="rail__item">FTS5 + sqlite-vec</div>
+    <div class="rail__item">写入归因</div>
+    <div class="rail__item">离线语义检索</div>
+    <div class="rail__item">Bases 视图</div>
+    <div class="rail__item">Canvas</div>
+    <div class="rail__item">知识体检</div>
+  </div>
+</div>
+
+<!-- ==================== 01 三条硬约束 ==================== -->
+<section class="section" id="axioms">
+  <div class="wrap">
+    <div class="section__head">
+      <div class="section__index"><b>01</b> / 硬约束</div>
+      <div>
+        <h2 class="section__title">三条不会为了功能<br>让步的规则</h2>
+        <p class="section__desc">
+          市面上的笔记工具大多先做功能，再补数据安全。Kwey 反过来：
+          先钉死三条架构约束，然后所有功能必须绕着它们生长。这三条写在架构文档里，也是每次发版前的验收条件。
+        </p>
+      </div>
+    </div>
+
+    <div class="axioms">
+      <article class="axiom reveal">
+        <div class="axiom__num">01</div>
+        <h3 class="axiom__title">磁盘是唯一事实源<small>Single source of truth</small></h3>
+        <p class="axiom__body">
+          每篇笔记就是你文件夹里一个 <code>.md</code> 文件。索引库只存全文倒排与链接图，
+          全部可以推导。删掉 <code>.kwey/</code> 重启，索引整库重建，内容零损失 ——
+          上面那个删除按钮真的能点，跑的就是这条路径。
+        </p>
+      </article>
+
+      <article class="axiom reveal">
+        <div class="axiom__num">02</div>
+        <h3 class="axiom__title">一切写入走同一条路<small>One write path</small></h3>
+        <p class="axiom__body">
+          界面点击、命令行、MCP 工具、Agent 提案，全部落到 <code>VaultService</code>：
+          加锁 → 原子写盘 → 自写记录 → 防抖增量索引 → 事件广播。
+          没有第二条旁路，所以不存在「Agent 改了但界面不知道」的错位。
+        </p>
+      </article>
+
+      <article class="axiom reveal">
+        <div class="axiom__num">03</div>
+        <h3 class="axiom__title">Agent 动手前先给你看<small>Proposal first</small></h3>
+        <p class="axiom__body">
+          整理、编译、批量移动都是「先算 diff，不落盘」。要真写，必须带
+          <code>confirm: true</code> 的一次性凭据，凭据绑定提案 id + 版本 + 哈希，用后即废。
+          git 快照是写路径上的可选挂钩 —— 失败只记日志，绝不阻断你保存。
+        </p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 02 Agent Link ==================== -->
+<section class="section" id="agent">
+  <div class="wrap">
+    <div class="section__head">
+      <div class="section__index"><b>02</b> / Agent 接口</div>
+      <div>
+        <h2 class="section__title">把知识库变成<br>一个 Agent 能用的工具</h2>
+        <p class="section__desc">
+          两种传输共用同一份能力定义：<b>stdio</b> 给外部 Agent 以子进程方式接入，
+          <b>Streamable HTTP</b> 挂在运行中的服务上，写入会实时进 watcher 与事件总线，界面同步刷新。
+          权限分 read / write / admin 三级，越权直接 403。
+        </p>
+      </div>
+    </div>
+
+    <div class="link-grid">
+
+      <div>
+        <div class="tool-index" id="tool-index"><!-- JS 填充 --></div>
+        <p class="tool-more">共 29 个工具 · 每个工具的 JSON Schema 由 <code>kwey.contract</code> 统一导出</p>
+      </div>
+
+      <div class="link-grid__aside">
+        <div class="console">
+          <div class="console__bar">
+            <span>POST /api/agent/mcp</span>
+            <span class="status-dot" id="console-dot"></span>
+          </div>
+          <div class="console__body" id="console-body" aria-live="polite"></div>
+        </div>
+        <p class="console-note">
+          这是真实请求格式的回放：先 <code>initialize</code> 握手，
+          再 <code>tools/call</code>。响应体与 stdio 完全一致，
+          都是 <code>{code, data, message}</code> 信封。
+        </p>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 03 功能矩阵 ==================== -->
+<section class="section" id="features">
+  <div class="wrap">
+    <div class="section__head">
+      <div class="section__index"><b>03</b> / 能力</div>
+      <div>
+        <h2 class="section__title">仿 Obsidian 的基础体验，<br>加一层 Agent 原生</h2>
+        <p class="section__desc">
+          基础功能按 Obsidian 的日常路径做到位：双链、反链、嵌套标签、操作符搜索、命令面板、分屏、Canvas。
+          在此之上，多出四类只有「本地服务 + 开放接口」才成立的能力。
+        </p>
+      </div>
+    </div>
+
+    <div class="matrix">
+
+      <section class="mgroup reveal">
+        <div class="mgroup__head">
+          <h3 class="mgroup__title">写与连</h3>
+          <span class="mgroup__count">6 / 13</span>
+        </div>
+        <ul class="mlist">
+          <li><b>双链与嵌入</b><span><code>[[目标|别名]]</code>、<code>![[嵌入]]</code>，重名自动写全路径</span></li>
+          <li><b>重命名零断链</b><span>改名 / 移动自动全库重写链接</span></li>
+          <li><b>嵌套标签</b><span>frontmatter 与行内 <code>#a/b</code> 合并统计</span></li>
+          <li><b>命令面板</b><span><kbd>Ctrl</kbd>+<kbd>P</kbd>，命令注册表去重 + 模糊匹配</span></li>
+          <li><b>独立分屏</b><span>两篇笔记对照编辑，各自独立标签与保存</span></li>
+          <li><b>模板与每日笔记</b><span><code>{{date}}</code> 占位符，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd></span></li>
+        </ul>
+      </section>
+
+      <section class="mgroup reveal">
+        <div class="mgroup__head">
+          <h3 class="mgroup__title">找与看</h3>
+          <span class="mgroup__count">6 / 9</span>
+        </div>
+        <ul class="mlist">
+          <li><b>操作符搜索</b><span><code>path:</code> <code>tag:</code> <code>file:</code>，FTS5 BM25 排序</span></li>
+          <li><b>语义召回</b><span>sqlite-vec + bge-small-zh，24MB 模型随包，无需联网</span></li>
+          <li><b>混合检索</b><span>全文 + 向量 + 链接图 RRF 融合</span></li>
+          <li><b>全局与局部图谱</b><span>自研 SVG 力导向，节点可拖拽跳转</span></li>
+          <li><b>Bases 视图</b><span>属性变表格 / 卡片 / 列表，单元格就地改</span></li>
+          <li><b>Canvas 画布</b><span>无限画布，兼容 Obsidian 的 <code>.canvas</code></span></li>
+        </ul>
+      </section>
+
+      <section class="mgroup reveal">
+        <div class="mgroup__head">
+          <h3 class="mgroup__title">Agent 原生</h3>
+          <span class="mgroup__count">6 / 8</span>
+        </div>
+        <ul class="mlist">
+          <li><b>MCP 双传输</b><span>stdio 与 Streamable HTTP，共用一份能力语义</span></li>
+          <li><b>结构化 ops</b><span>create / append / move / tag / link 逐条执行</span></li>
+          <li><b>diff 确认</b><span>预览只算不写，应用需一次性凭据</span></li>
+          <li><b>写入归因</b><span><code>agent-journal.jsonl</code> 记下谁在何时改了哪条</span></li>
+          <li><b>快照回滚</b><span>每次写盘自动 commit，可按时间线回放</span></li>
+          <li><b>知识编译</b><span>raw/ 只读 → 生成 ops → 人工确认落盘，自动建 MOC</span></li>
+        </ul>
+      </section>
+
+      <section class="mgroup reveal">
+        <div class="mgroup__head">
+          <h3 class="mgroup__title">摄取与维护</h3>
+          <span class="mgroup__count">6 / 9</span>
+        </div>
+        <ul class="mlist">
+          <li><b>库导入</b><span>Obsidian / Logseq / 任意 Markdown 目录，先扫描预览</span></li>
+          <li><b>网页剪藏</b><span>抓正文转 MD，SSRF 拦截</span></li>
+          <li><b>图片 OCR</b><span>本地离线识别，可一键生成同名笔记</span></li>
+          <li><b>docx 编辑</b><span>应用内富文本，保存前自动备份原文件</span></li>
+          <li><b>快速捕获</b><span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> 一句话进收件箱</span></li>
+          <li><b>每日自动推送</b><span>推 Gitee / GitHub，冲突自动暂停等下次</span></li>
+        </ul>
+      </section>
+
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 04 视觉体系 ==================== -->
+<section class="section" id="craft">
+  <div class="wrap">
+    <div class="section__head">
+      <div class="section__index"><b>04</b> / 视觉</div>
+      <div>
+        <h2 class="section__title">两套纸面，一颗强调色</h2>
+        <p class="section__desc">
+          Kwey 不打算让你在「好看的截图」和「能久看的界面」之间选。深色是夜墨配琥珀烫金，
+          浅色是晨纸配朱砂；标题用中文衬线，正文保持无衬线。全站只有一个强调色 ——
+          它出现的地方，就是你该点的地方。
+        </p>
+      </div>
+    </div>
+
+    <div class="themes">
+      <article class="theme-card theme-card--dark reveal">
+        <div class="theme-card__stage">
+          <div class="theme-card__type">
+            夜墨 · 琥珀
+            <small>Night ink · Amber</small>
+          </div>
+          <div class="theme-card__swatches">
+            <span class="swatch" data-name="bg" style="background:#121417"></span>
+            <span class="swatch" data-name="panel" style="background:#1d2025"></span>
+            <span class="swatch" data-name="ink" style="background:#f1ede4"></span>
+            <span class="swatch" data-name="accent" style="background:#e2b15f"></span>
+            <span class="swatch" data-name="teal" style="background:#79a99f"></span>
+          </div>
+        </div>
+        <div class="theme-card__foot">
+          <span>深色默认 · 长时间阅读</span>
+          <b>--bg #121417</b>
+        </div>
+      </article>
+
+      <article class="theme-card theme-card--light reveal">
+        <div class="theme-card__stage">
+          <div class="theme-card__type">
+            晨纸 · 朱砂
+            <small>Morning paper · Vermilion</small>
+          </div>
+          <div class="theme-card__swatches">
+            <span class="swatch" data-name="bg" style="background:#f6f1e7"></span>
+            <span class="swatch" data-name="panel" style="background:#ece4d5"></span>
+            <span class="swatch" data-name="ink" style="background:#221e18"></span>
+            <span class="swatch" data-name="accent" style="background:#b5452c"></span>
+            <span class="swatch" data-name="teal" style="background:#3f6e66"></span>
+          </div>
+        </div>
+        <div class="theme-card__foot">
+          <span>浅色 · 打印与日光</span>
+          <b>--bg #f6f1e7</b>
+        </div>
+      </article>
+    </div>
+
+    <div class="stats stats--spaced">
+      <div class="stat">
+        <div class="stat__num">24<sup>MB</sup></div>
+        <div class="stat__label">随包分发的本地向量模型</div>
+        <div class="stat__note">bge-small-zh-v1.5 · ONNX</div>
+      </div>
+      <div class="stat">
+        <div class="stat__num">0</div>
+        <div class="stat__label">项必须联网才能用的核心功能</div>
+        <div class="stat__note">模型缺失可双源重新下载</div>
+      </div>
+      <div class="stat">
+        <div class="stat__num">4<sup>档</sup></div>
+        <div class="stat__label">个可独立调整的字号维度</div>
+        <div class="stat__note">CSS 变量注入，不写死 px</div>
+      </div>
+      <div class="stat">
+        <div class="stat__num">10<sup>份</sup></div>
+        <div class="stat__label">覆盖写前自动备份份数</div>
+        <div class="stat__note">.kwey/backups/ · 复制回库即恢复</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 05 开始用 ==================== -->
+<section class="section" id="start">
+  <div class="wrap">
+    <div class="section__head">
+      <div class="section__index"><b>05</b> / 开始</div>
+      <div>
+        <h2 class="section__title">装一次，数据留在<br>你自己的盘里</h2>
+        <p class="section__desc">
+          安装包是单文件，默认装到当前用户目录，向导里可以改到任意可写路径；已装过会提示升级而不是重复部署。
+          卸载不删用户数据 —— 笔记本来就不在程序目录里。
+        </p>
+      </div>
+    </div>
+
+    <div class="start-grid">
+      <div class="snippet">
+        <div class="snippet__tabs" role="tablist" aria-label="运行方式">
+          <button class="snippet__tab" role="tab" aria-selected="true" data-snip="install">安装包</button>
+          <button class="snippet__tab" role="tab" aria-selected="false" data-snip="source">源码运行</button>
+          <button class="snippet__tab" role="tab" aria-selected="false" data-snip="mcp">MCP 接入</button>
+          <button class="snippet__tab" role="tab" aria-selected="false" data-snip="rest">Agent REST</button>
+        </div>
+
+        <div class="snippet__pane is-live" data-pane="install">
+          <pre class="code"><span class="c"># 下载 Kwey-0.5.0-win64-setup.exe，双击安装</span>
+<span class="c"># 默认目录（向导内可改）：</span>
+<span class="v">%LOCALAPPDATA%\Programs\Kwey</span>
+
+<span class="c"># 装完直接开窗口；也可当纯服务跑</span>
+<span class="k">Kwey.exe</span>                          <span class="c"># 桌面窗口</span>
+<span class="k">Kwey.exe</span> --server --no-browser     <span class="c"># 纯服务</span>
+<span class="k">Kwey.exe</span> --mcp --vault <span class="s">"D:/notes"</span>  <span class="c"># MCP stdio</span>
+<span class="k">Kwey.exe</span> --diag                    <span class="c"># 环境自检</span></pre>
+          <button class="copy-btn" data-copy>复制</button>
+        </div>
+
+        <div class="snippet__pane" data-pane="source">
+          <pre class="code"><span class="k">python</span> -m pip install -r requirements.txt
+
+<span class="c"># 浏览器模式（自动打开）</span>
+<span class="k">python</span> main.py --server
+
+<span class="c"># 桌面模式（pywebview + WebView2）</span>
+<span class="k">python</span> main.py
+
+<span class="c"># 指定知识库与端口</span>
+<span class="k">python</span> main.py --server --vault <span class="s">D:/my/notes</span> --port <span class="v">17630</span> --no-browser
+
+<span class="c"># 全量测试（1500+ 用例）</span>
+<span class="k">python</span> -m pytest tests/ -v</pre>
+          <button class="copy-btn" data-copy>复制</button>
+        </div>
+
+        <div class="snippet__pane" data-pane="mcp">
+          <pre class="code"><span class="c"># 传输：Streamable HTTP</span>
+<span class="c"># URL ：http://127.0.0.1:17630/api/agent/mcp</span>
+<span class="c"># 请求头：X-Kwey-Token: &lt;token&gt;</span>
+
+<span class="k">curl</span> -s http://127.0.0.1:17630/api/agent/mcp \
+  -H <span class="s">"X-Kwey-Token: &lt;token&gt;"</span> \
+  -H <span class="s">"Content-Type: application/json"</span> \
+  -d <span class="s">'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'</span>
+
+<span class="c"># 角色闸门：read ≤ read token，写入需 write，</span>
+<span class="c"># kwey.trash.purge 需 admin；越权返回 403</span></pre>
+          <button class="copy-btn" data-copy>复制</button>
+        </div>
+
+        <div class="snippet__pane" data-pane="rest">
+          <pre class="code"><span class="c"># 先在设置页生成 admin token</span>
+<span class="k">curl</span> -H <span class="s">"X-Kwey-Token: &lt;token&gt;"</span> \
+  http://127.0.0.1:17630/api/agent/health
+
+<span class="c"># 检索</span>
+<span class="k">curl</span> -H <span class="s">"X-Kwey-Token: &lt;token&gt;"</span> \
+  <span class="s">"http://127.0.0.1:17630/api/agent/search?q=计划&amp;limit=5"</span>
+
+<span class="c"># 事件流（SSE）：created / updated / moved / links_changed</span>
+<span class="k">curl</span> -N -H <span class="s">"X-Kwey-Token: &lt;token&gt;"</span> \
+  http://127.0.0.1:17630/api/agent/events
+
+<span class="c"># 写入归因：某个 token 名都改过什么</span>
+<span class="k">curl</span> -H <span class="s">"X-Kwey-Token: &lt;token&gt;"</span> \
+  <span class="s">"http://127.0.0.1:17630/api/agent/audit?actor=my-agent"</span></pre>
+          <button class="copy-btn" data-copy>复制</button>
+        </div>
+      </div>
+
+      <div class="get-box">
+        <div class="get-row"><span>最新版本</span><b>0.5.0</b></div>
+        <div class="get-row"><span>平台</span><b>Windows 10 1809+ / 11</b></div>
+        <div class="get-row"><span>安装包</span><b>54 MB</b></div>
+        <div class="get-row"><span>免安装 zip</span><b>69 MB</b></div>
+        <div class="get-row"><span>运行依赖</span><b>WebView2 Runtime</b></div>
+        <div class="get-row"><span>许可</span><b>随仓库 LICENSE</b></div>
+
+        <a class="btn btn--ghost btn--block" href="#start">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          获取安装包
+        </a>
+      </div>
+    </div>
+
+    <!-- 整宽脚注：把长说明从右栏移出，避免两列高度失衡 -->
+    <div class="start-foot">
+      <div class="start-foot__item">
+        <h3>运行环境</h3>
+        <p>Win11 自带 WebView2；Win10 需要装一次 Evergreen Runtime。缺失时自动降级成浏览器模式，不会打不开。</p>
+      </div>
+      <div class="start-foot__item">
+        <h3>离线能力</h3>
+        <p><code>sqlite-vec</code> 与 ONNX 运行时已随包分发，语义检索装上即可用，首次启动不需要联网下载模型。</p>
+      </div>
+      <div class="start-foot__item">
+        <h3>数据位置</h3>
+        <p>笔记在你选的文件夹里；索引、设置、token 在 vault 内 <code>.kwey/</code>；日志在 <code>%LOCALAPPDATA%\Kwey</code>，卸载不删。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== 结语 ==================== -->
+<section class="closer">
+  <div class="wrap">
+    <h2>笔记不该锁在别人的服务器里，<br><em>也不该锁在</em>你手里。</h2>
+    <p>Kwey 把两头都松开：文件归你，能力开放。剩下的交给时间。</p>
+    <div class="closer__actions">
+      <a class="btn btn--primary" href="#start">下载 Kwey 0.5.0</a>
+      <a class="btn btn--ghost" href="#axioms">再读一遍三条约束</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- ==================== 页脚 ==================== -->
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot__grid">
+      <div class="foot__brand">
+        <a class="brand" href="#top" aria-label="Kwey">
+          <span class="brand__mark" aria-hidden="true"></span>
+          <span class="brand__word">Kwey</span>
+        </a>
+        <p>本地优先、文件为源、Agent 原生的个人知识库。磁盘 Markdown 是唯一事实源，索引可整库重建。</p>
+      </div>
+      <div>
+        <h3>产品</h3>
+        <ul>
+          <li><a href="#axioms">架构约束</a></li>
+          <li><a href="#features">功能清单</a></li>
+          <li><a href="#craft">视觉体系</a></li>
+          <li><a href="#start">下载</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>接入</h3>
+        <ul>
+          <li><a href="#agent">MCP 协议</a></li>
+          <li><a href="#start">Agent REST</a></li>
+          <li><a href="#start">CLI 用法</a></li>
+          <li><a href="#agent">权限模型</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>文档</h3>
+        <ul>
+          <li><a href="#axioms">架构说明</a></li>
+          <li><a href="#features">产品规划</a></li>
+          <li><a href="#start">打包分发</a></li>
+          <li><a href="#features">已知限制</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="foot__bottom">
+      <span>Kwey v0.5.0 · 本地优先</span>
+      <span>Python 3.11 · FastAPI · WebView2</span>
+    </div>
+  </div>
+</footer>
+
+<!-- ==================== 命令面板 ==================== -->
+<div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="命令面板">
+  <div class="palette__box">
+    <div class="palette__field">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input class="palette__input" id="palette-input" type="text" placeholder="跳转到章节，或输入关键词…" autocomplete="off" spellcheck="false">
+      <span class="palette__esc">Esc</span>
+    </div>
+    <ul class="palette__list" id="palette-list" role="listbox" aria-label="命令列表"></ul>
+    <div class="palette__foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd>选择</span>
+      <span><kbd>↵</kbd>跳转</span>
+      <span><kbd>/</kbd>搜索</span>
+    </div>
+  </div>
+</div>
+
+<script src="js/main.js?v=0.7.6"></script>
+</body>
+</html>

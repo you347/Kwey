@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kwey — 信息很多，知识很少</title>
+<meta name="description" content="把散落在各处的信息收进一个文件夹，让它们开始互相认识。本地优先的个人知识库。">
+<meta name="theme-color" content="#0D1117">
+<link rel="icon" href="assets/kwey-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<canvas id="field" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+<div class="cursor" id="cursor" aria-hidden="true"><span></span></div>
+
+<div class="loader" id="loader" aria-hidden="true">
+  <div class="loader-line"><i id="loaderBar"></i></div>
+  <span id="loaderNum">000</span>
+</div>
+
+<header class="nav" id="nav">
+  <a class="brand" href="#top" data-magnetic>
+    <img src="assets/kwey-mark.svg" alt="" width="28" height="28">
+    <span>Kwey</span>
+  </a>
+  <nav class="nav-links" aria-label="主导航">
+    <a href="#features" data-magnetic>功能</a>
+    <a href="#trust" data-magnetic>为什么</a>
+    <a href="#download" data-magnetic>下载</a>
+  </nav>
+  <a class="nav-cta" href="#download" data-magnetic>免费下载 <span>↗</span></a>
+</header>
+
+<main>
+
+<!-- ═══════ HERO ═══════ -->
+<section class="hero" id="top">
+  <div class="hero-grid" aria-hidden="true"></div>
+  <div class="hero-copy">
+    <p class="eyebrow"><i></i> LOCAL KNOWLEDGE SYSTEM</p>
+    <h1 class="scramble" data-text="信息很多，">信息很多，<br><em>知识很少。</em></h1>
+    <p class="lede">邮件、文档、聊天、网页——它们每天都在增加。<br>Kwey 把它们收进一个文件夹，让它们开始互相认识。</p>
+    <div class="hero-actions">
+      <a class="btn solid" href="#download" data-magnetic>下载 Kwey <span>↗</span></a>
+      <a class="btn glass" href="#features" data-magnetic>看看它怎么工作 <span>↓</span></a>
+    </div>
+  </div>
+  <div class="hero-foot">
+    <span>SCROLL TO CONNECT</span>
+    <i></i>
+  </div>
+  <div class="hero-coord" aria-hidden="true">31.2304° N<br>121.4737° E</div>
+</section>
+
+<!-- ═══════ COLLAPSE ═══════ -->
+<section class="collapse" id="collapse">
+  <div class="collapse-pin">
+    <div class="collapse-ui">
+      <div class="collapse-label">SIGNAL ACQUIRED</div>
+      <div class="collapse-count"><span id="collapseNum">000</span><small>FRAGMENTS</small></div>
+      <div class="collapse-ring"><i></i><i></i><i></i></div>
+    </div>
+    <div class="collapse-copy" id="collapseCopy">
+      <p>不再到处找。</p>
+      <h2>让它们，<br><em>开始互相认识。</em></h2>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════ REVEAL ═══════ -->
+<section class="reveal" id="reveal">
+  <div class="section-head">
+    <p class="kicker">01 / ONE FOLDER</p>
+    <h2>一个文件夹。<br><em>整个知识库。</em></h2>
+    <p class="section-lede">不是又一个新 App。<br>就是你电脑里那个文件夹，终于知道里面有什么了。</p>
+  </div>
+
+  <div class="app tilt" data-tilt>
+    <div class="app-bar">
+      <div class="app-dots"><i></i><i></i><i></i></div>
+      <span>Kwey · 我的知识库</span>
+      <div class="app-live"><i></i> LOCAL</div>
+    </div>
+    <div class="app-body">
+      <aside class="ribbon"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></aside>
+      <aside class="tree">
+        <div class="tree-tabs"><b>文件</b><span>搜索</span><span>标签</span></div>
+        <ul>
+          <li class="folder">daily</li>
+          <li class="folder">inbox</li>
+          <li class="folder open">深度学习讲稿</li>
+          <li class="file">00-总纲与写作规范.md</li>
+          <li class="file">01-导论.md</li>
+          <li class="file">02-数学与机器学习基础.md</li>
+          <li class="file">03-前馈网络.md</li>
+          <li class="file">04-反向传播与优化.md</li>
+          <li class="file">05-训练实践与调试.md</li>
+        </ul>
+      </aside>
+      <main class="doc">
+        <div class="doc-tabs"><span class="active">00-总纲与写作规范</span><span>＋</span></div>
+        <div class="sheet">
+          <h3>00 总纲与写作规范</h3>
+          <p class="meta">tags　讲稿 / 深度学习　　创建　2026-11-28</p>
+          <div class="rule"></div>
+          <p>这套讲稿面向完全没有基础的人。<br>每一篇只讲一个概念，先给画面，再给定义。</p>
+          <div class="rule"></div>
+          <p>写作顺序按依赖关系排，后面引用前面时用双链。</p>
+        </div>
+      </main>
+      <aside class="right">
+        <div class="right-tabs"><span>反链</span><b>图谱</b><span>助手</span></div>
+        <div class="mini-graph" id="miniGraph"></div>
+      </aside>
+    </div>
+    <div class="app-status"><span>字数 1,953</span><span>索引：19 篇</span><span>● 已保存</span></div>
+  </div>
+</section>
+
+<!-- ═══════ FEATURES ═══════ -->
+<section class="features" id="features">
+  <div class="section-head compact">
+    <p class="kicker">02 / WHAT IT DOES</p>
+    <h2>不用学。<br><em>它会自己整理。</em></h2>
+  </div>
+
+  <article class="feature" id="featSearch">
+    <div class="feature-copy">
+      <p class="num">01 / FIND</p>
+      <h3>想找什么，<br><em>直接说人话。</em></h3>
+      <p>不用记得标题，也不用记得存在哪。<br>“上次讲山的那篇”——它知道你在说什么。</p>
+      <div class="metric"><b>0.02</b><span>秒，找到</span></div>
+    </div>
+    <div class="feature-visual tilt" data-tilt>
+      <div class="searchbox">
+        <span class="sb-icon"></span><span class="sb-text" id="sbText"></span><span class="sb-caret"></span>
+        <span class="sb-key">↵</span>
+      </div>
+      <div class="results">
+        <div class="res"><b>02-数学与机器学习基础</b><p>深度学习讲稿 / 02-数学与机器学习基础.md</p><p class="snip">…障。想象你被蒙上眼睛放在<mark>山</mark>坡上，看不见全局地形，只能用…</p></div>
+        <div class="res"><b>11-自监督与多模态</b><p>深度学习讲稿 / 11-自监督与多模态.md</p><p class="snip">…后都堆着一座数据的<mark>山</mark>，这座<mark>山</mark>是怎么来的？…</p></div>
+        <div class="res"><b>04-反向传播与优化</b><p>深度学习讲稿 / 04-反向传播与优化.md</p><p class="snip">…Momentum，动量。想法来自物理：滚下<mark>山</mark>的小球带惯性…</p></div>
+        <div class="res-meta">共 3 条 · 2.34ms</div>
+      </div>
+    </div>
+  </article>
+
+  <article class="feature reverse" id="featGraph">
+    <div class="feature-copy">
+      <p class="num">02 / CONNECT</p>
+      <h3>你写过的东西，<br><em>它们互相认识。</em></h3>
+      <p>不用手工整理目录。<br>相关的那几篇，会自己牵上手。</p>
+      <div class="metric"><b>13</b><span>个节点，一张网</span></div>
+    </div>
+    <div class="feature-visual graph-wrap tilt" data-tilt>
+      <svg class="graph" id="bigGraph" viewBox="0 0 600 600" aria-label="知识图谱">
+        <g id="edges"></g><g id="nodes"></g>
+      </svg>
+      <div class="graph-hint">MOVE TO ATTRACT</div>
+    </div>
+  </article>
+
+  <article class="feature" id="featTable">
+    <div class="feature-copy">
+      <p class="num">03 / ORGANIZE</p>
+      <h3>散着的笔记，<br><em>一句话排成一张表。</em></h3>
+      <p>不用写公式，不用装插件。<br>说一句，它给你排好。</p>
+      <div class="metric"><b>13</b><span>篇，变成一张表</span></div>
+    </div>
+    <div class="feature-visual tilt" data-tilt>
+      <div class="table">
+        <div class="tr th"><span>讲稿</span><span>状态</span><span>写完</span></div>
+        <div class="tr"><span>00 总纲</span><span class="tag ok">已完成</span><span>11-28</span></div>
+        <div class="tr"><span>01 导论</span><span class="tag ok">已完成</span><span>11-28</span></div>
+        <div class="tr"><span>02 数学基础</span><span class="tag ok">已完成</span><span>11-29</span></div>
+        <div class="tr"><span>03 前馈网络</span><span class="tag ok">已完成</span><span>11-29</span></div>
+        <div class="tr"><span>04 反向传播</span><span class="tag wip">进行中</span><span>12-01</span></div>
+        <div class="tr"><span>05 训练与调试</span><span class="tag todo">未开始</span><span>—</span></div>
+      </div>
+    </div>
+  </article>
+</section>
+
+<!-- ═══════ TRUST ═══════ -->
+<section class="trust" id="trust">
+  <div class="trust-head">
+    <p class="kicker">03 / YOURS, ALWAYS</p>
+    <h2>你的。<br><em>始终是你的。</em></h2>
+  </div>
+  <div class="trust-list">
+    <div class="tline"><b>文件，还在你的文件夹里。</b><span>明文保存，卸载了也能直接打开。</span></div>
+    <div class="tline"><b>每天自动备份一份。</b><span>推到 Gitee 或 GitHub，你什么都不用做。</span></div>
+    <div class="tline"><b>AI 改过的每一笔，都能退回去。</b><span>先给你看方案，你点确认它才动。</span></div>
+  </div>
+</section>
+
+<!-- ═══════ END ═══════ -->
+<section class="end" id="download">
+  <div class="end-glow"></div>
+  <img class="mark" src="assets/kwey-mark.svg" alt="Kwey" width="88" height="88">
+  <h2>Kwey</h2>
+  <p>信息很多，知识很少。<br>现在，它们能互相认识了。</p>
+  <div class="cta">
+    <a class="btn solid" href="../release/Kwey-0.5.3-win64-setup.exe" download data-magnetic>下载 Windows 版 <span>0.5.3</span></a>
+    <a class="btn glass" href="#top" data-magnetic>回到顶部 <span>↑</span></a>
+  </div>
+  <small>Windows 10 1809+ / 11 · 约 150MB · 免费</small>
+</section>
+
+</main>
+<script src="js/main.js"></script>
+</body>
+</html>
