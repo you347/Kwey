@@ -6,6 +6,7 @@ import { $, $all } from './utils.js';
 
 let activeTag = null;
 let panelEl = null;
+let loaded = false;   // 首次加载前展示骨架
 
 export function initTagpanel() {
   panelEl = $('#tagpanel');
@@ -14,11 +15,16 @@ export function initTagpanel() {
 
 export async function refreshTags() {
   if (!panelEl) return;
+  if (!loaded) {
+    panelEl.innerHTML = `<div class="panel-skeleton" aria-hidden="true">${
+      '<span class="panel-skeleton__row"></span>'.repeat(5)}</div>`;
+  }
   try {
     const tree = await api.get('/api/graph/tags');
+    loaded = true;
     panelEl.innerHTML = '';
     if (!tree.length) {
-      panelEl.innerHTML = '<div class="panel-empty">（暂无标签）</div>';
+      panelEl.innerHTML = '<div class="panel-empty panel-empty--block">（暂无标签）</div>';
       return;
     }
     renderTree(tree, panelEl);
@@ -32,7 +38,8 @@ function renderTree(nodes, container) {
     const row = document.createElement('div');
     row.className = `tag-row${node.name === activeTag ? ' tag-row--active' : ''}`;
     row.dataset.tag = node.name;
-    row.innerHTML = `<span class="tag-row__name">#${escapeName(node.name)}</span>` +
+    row.innerHTML = '<span class="tag-row__hash">#</span>' +
+      `<span class="tag-row__name">${escapeName(node.name)}</span>` +
       `<span class="tag-row__count">${node.count}</span>`;
     row.addEventListener('click', () => selectTag(node.name, wrap));
     wrap.appendChild(row);
@@ -65,8 +72,10 @@ async function selectTag(tag, wrapEl) {
   $all('.tag-note-list', panelEl).forEach((el) => el.remove());
   const list = document.createElement('div');
   list.className = 'tag-note-list';
+  list.innerHTML = '<div class="panel-empty">读取中…</div>';
   try {
     const notes = await api.get('/api/graph/tag-notes', { tag });
+    list.innerHTML = '';
     if (!notes.length) {
       list.innerHTML = '<div class="panel-empty">（无笔记）</div>';
     }

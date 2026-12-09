@@ -5,6 +5,7 @@ import { on, emit } from './state.js';
 import { $, escapeHtml, toast, confirmDialog } from './utils.js';
 
 let initialized = false;
+let loaded = false;   // 首次加载前展示骨架，避免面板空白
 
 function icon(id) {
   return `<svg class="icon" aria-hidden="true"><use href="#${id}"/></svg>`;
@@ -89,12 +90,17 @@ async function purgeItem(item) {
 export async function refreshTrash() {
   const box = $('#trash-list');
   if (!box) return;
+  if (!loaded) {
+    box.innerHTML = `<div class="panel-skeleton" aria-hidden="true">${
+      '<span class="panel-skeleton__row"></span>'.repeat(4)}</div>`;
+  }
   try {
     const data = await api.get('/api/trash');
+    loaded = true;
     const items = data && Array.isArray(data.items) ? data.items : [];
     box.innerHTML = '';
     if (!items.length) {
-      box.innerHTML = '<div class="panel-empty">回收站为空</div>';
+      box.innerHTML = '<div class="panel-empty panel-empty--block">回收站为空</div>';
       return;
     }
     for (const item of items) {
@@ -111,6 +117,6 @@ export async function refreshTrash() {
       box.appendChild(row);
     }
   } catch (err) {
-    box.innerHTML = `<div class="panel-empty">${escapeHtml(err.message)}</div>`;
+    box.innerHTML = `<div class="panel-empty panel-empty--block">${escapeHtml(err.message)}</div>`;
   }
 }

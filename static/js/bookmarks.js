@@ -120,7 +120,7 @@ export function refreshBookmarks() {
   const list = getBookmarks();
   box.innerHTML = '';
   if (!list.length) {
-    box.innerHTML = '<div class="panel-empty">（暂无书签）</div>';
+    box.innerHTML = '<div class="panel-empty panel-empty--block">（暂无书签）</div>';
     return;
   }
   for (const path of list) {
@@ -146,7 +146,7 @@ export function refreshRecent() {
   const list = recentEntries().slice(0, MAX_RECENT);
   box.innerHTML = '';
   if (!list.length) {
-    box.innerHTML = '<div class="panel-empty">（暂无最近文件）</div>';
+    box.innerHTML = '<div class="panel-empty panel-empty--block">（暂无最近文件）</div>';
     return;
   }
   for (const entry of list) {

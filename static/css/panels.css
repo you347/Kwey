@@ -1,14 +1,71 @@
 /* ============ Kwey 面板：文件树 / 标签 / 反链 / 属性 ============ */
 
+/* ---------------- 面板头与操作按钮（左栏；.sidebar 作用域压过 layout.css / editorial.css） ---------------- */
+.sidebar .sidebar__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap; /* 标题 + 按钮放不下时整组换行，绝不截断标题或裁掉按钮 */
+  gap: var(--sp-2);
+  padding: 12px 10px 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  flex: none;
+}
+.sidebar .sidebar__header > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar .sidebar__header-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+/* 面板头里的 mini 按钮统一成「无框文字按钮」：默认退到次要层级，悬停/激活才显形 */
+.sidebar .sidebar__header .btn--mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: calc(var(--font-ui) + 9px);
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  transition: color var(--dur-1) ease, background-color var(--dur-1) ease, border-color var(--dur-1) ease;
+}
+.sidebar .sidebar__header .btn--mini:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+  border-color: var(--border-faint);
+}
+.sidebar .sidebar__header .btn--mini.btn--active,
+.sidebar .sidebar__header .btn--mini[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-faint);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  font-weight: 600;
+}
+
 /* ---------------- 文件树 ---------------- */
 .filetree {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 4px 6px 10px;
+  overflow-x: hidden;
+  padding: 2px 6px 12px;
   font-size: var(--fs-sm);
 }
 .tree-node { user-select: none; }
 .tree-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -18,7 +75,8 @@
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
-  transition: background-color 0.12s ease;
+  color: var(--text-secondary);
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 .tree-row:hover { background: var(--bg-hover); }
 /* 智能体定位到的目录 / 文件：短暂高亮，便于一眼找到 */
@@ -28,55 +86,129 @@
   color: var(--text);
   font-weight: 600;
 }
-.tree-row__icon { flex: none; width: 16px; text-align: center; font-size: var(--fs-xs); }
+/* 选中态用强调色底 + 左侧指示条，与 hover（灰底）区分开 */
+.filetree .tree-row--active,
+.filetree .tree-row--active:hover {
+  background: var(--accent-faint);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* 未审筛选态：待人工审阅的笔记用告警色左条提示 */
+.filetree .tree-row--unreviewed { box-shadow: inset 2px 0 0 var(--warning); }
+.filetree .tree-row--unreviewed .tree-row__name { color: var(--text); }
+.filetree .tree-row--unreviewed.tree-row--active { box-shadow: inset 2px 0 0 var(--warning); }
+.tree-row__icon {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+.tree-row[data-type="dir"] .tree-row__icon { color: var(--text-secondary); }
 .tree-row__icon--thumb { width: 18px; height: 18px; padding: 0; overflow: hidden; border-radius: 3px; line-height: 0; }
 .tree-row__thumb { width: 18px; height: 18px; object-fit: cover; display: block; border-radius: 3px; }
-.tree-row__name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.tree-row__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tree-row__badge {
   flex: 0 0 auto;
   margin-left: 4px;
-  padding: 0 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: 3px;
-  color: var(--text-dim);
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--warning);
   font-size: 10px;
   line-height: 1.5;
   white-space: nowrap;
 }
-.tree-row__actions { display: none; gap: 2px; }
-.tree-row:hover .tree-row__actions { display: inline-flex; }
-.tree-row__actions .btn--mini { padding: 0 5px; min-height: 20px; }
-.tree-children { margin-left: 15px; border-left: 1px solid var(--border-faint); padding-left: 4px; }
+.tree-row__actions { display: none; gap: 2px; flex: none; }
+.tree-row:hover .tree-row__actions,
+.tree-row:focus-within .tree-row__actions { display: inline-flex; }
+.tree-row__actions .btn--mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  min-height: 20px;
+  min-width: 20px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-dim);
+}
+.tree-row__actions .btn--mini:hover { color: var(--accent); background: var(--accent-faint); }
+/* 缩进引导线：悬停某分支时把它的引导线提亮，层级更好读 */
+.tree-children {
+  margin-left: 15px;
+  border-left: 1px solid var(--border-faint);
+  padding-left: 5px;
+  transition: border-color var(--dur-1) ease;
+}
+.tree-node:hover > .tree-children { border-left-color: var(--border-strong); }
 .tree-children.collapsed { display: none; }
+/* 展开动效：只做透明度 + 2px 位移（不动 width/height）；由 filetree.js 在 toggle 时加类 */
+.tree-children.is-expanding { animation: tree-expand var(--dur-2) var(--ease-out); }
+@keyframes tree-expand {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tree-children.is-expanding { animation: none; }
+  .tree-children { transition: none; }
+}
 
 /* ---------------- 标签面板 ---------------- */
-.tagpanel { padding: 4px 10px 10px; font-size: var(--fs-sm); max-height: 34vh; overflow-y: auto; }
+.tagpanel {
+  padding: 2px 6px 10px;
+  font-size: var(--fs-sm);
+  max-height: 34vh;
+  min-height: 0;
+  overflow-y: auto;
+}
 .tag-tree__node { margin: 1px 0; }
 .tag-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: calc(var(--font-sidebar) + 11px);
+  min-height: calc(var(--font-sidebar) + 13px);
   padding: 2px 8px;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  color: var(--text-secondary);
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
-.tag-row:hover { background: var(--bg-hover); }
+.tag-row:hover { background: var(--bg-hover); color: var(--text); }
 .tag-row--active { background: var(--bg-hover); color: var(--text); font-weight: 600; }
-.tag-row__count { margin-left: auto; font-size: var(--fs-xs); color: var(--text-dim); }
-.tag-children { margin-left: 15px; border-left: 1px solid var(--border-faint); padding-left: 4px; }
-.tag-note-list { margin: 4px 0 8px; padding-left: 8px; }
+.tagpanel .tag-row--active,
+.tagpanel .tag-row--active:hover {
+  background: var(--accent-faint);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.tag-row__hash { color: var(--text-dim); margin-right: 1px; }
+.tag-row__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-row__count {
+  margin-left: auto;
+  padding-left: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.tag-children { margin-left: 15px; border-left: 1px solid var(--border-faint); padding-left: 5px; }
+.tag-note-list {
+  margin: 2px 0 6px 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-faint);
+}
 .tag-note-item {
   padding: 2px 6px;
   font-size: var(--fs-xs);
+  line-height: 1.6;
   color: var(--text-dim);
   cursor: pointer;
   border-radius: var(--radius-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 .tag-note-item:hover { background: var(--bg-hover); color: var(--text); }
 
@@ -96,11 +228,11 @@
 .backlink-item__title { font-weight: 600; margin-bottom: 2px; }
 .backlink-item__snippet { font-size: var(--fs-xs); color: var(--text-dim); overflow: hidden; }
 .backlink-item__snippet mark { background: var(--mark); }
-.panel-empty { font-size: var(--fs-xs); color: var(--text-dim); padding: 6px 0; }
+.panel-empty { font-size: var(--fs-xs); color: var(--text-dim); padding: 6px 0; line-height: 1.6; }
 .linkify-btn { margin-top: 4px; }
 
 /* ---------------- 知识库面板 ---------------- */
-.vault-item { align-items: flex-start; }
+.vault-item { align-items: flex-start; padding-top: 5px; padding-bottom: 5px; }
 .vault-item__body { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 .vault-item__name {
   color: var(--text);
@@ -128,8 +260,9 @@
 .vault-item__badge--current { color: var(--accent); border-color: var(--accent); background: var(--accent-faint); }
 .vault-item__badge--missing { color: var(--broken); border-color: var(--broken); }
 .vault-item__time { font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.vault-item--current { background: var(--accent-faint); }
-.vault-item--current:hover { background: var(--accent-faint); }
+/* 当前库：强调底 + 左侧指示条，与 hover 的灰底区分 */
+.vault-item--current,
+.vault-item--current:hover { background: var(--accent-faint); box-shadow: inset 2px 0 0 var(--accent); }
 .vault-item--missing { opacity: 0.6; }
 .vault-item--missing .vault-item__name { text-decoration: line-through; }
 

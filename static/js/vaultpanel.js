@@ -8,6 +8,7 @@ import { showContextMenu } from './contextmenu.js';
 import { switchVault, openVaultPicker } from './vaultswitch.js';
 
 let initialized = false;
+let loaded = false;   // 首次加载前展示骨架
 
 /** 时间格式化为本地 YYYY-MM-DD HH:mm；解析失败回退原串。 */
 function formatTime(value) {
@@ -72,20 +73,25 @@ function renderItem(item, current) {
 export async function refreshVaultList() {
   const box = document.querySelector('#vault-list');
   if (!box) return;
+  if (!loaded) {
+    box.innerHTML = `<div class="panel-skeleton" aria-hidden="true">${
+      '<span class="panel-skeleton__row"></span>'.repeat(4)}</div>`;
+  }
 
   let data;
   try {
     data = await api.get('/api/vaults/recent', { limit: 20 });
   } catch (err) {
-    box.innerHTML = `<div class="panel-empty">${escapeHtml(err && err.message ? err.message : '加载最近知识库失败')}</div>`;
+    box.innerHTML = `<div class="panel-empty panel-empty--block">${escapeHtml(err && err.message ? err.message : '加载最近知识库失败')}</div>`;
     return;
   }
 
+  loaded = true;
   const items = data && Array.isArray(data.items) ? data.items : [];
   const current = data ? data.current : null;
   box.innerHTML = '';
   if (!items.length) {
-    box.innerHTML = '<div class="panel-empty">（暂无最近知识库）</div>';
+    box.innerHTML = '<div class="panel-empty panel-empty--block">（暂无最近知识库）</div>';
     return;
   }
   for (const item of items) box.appendChild(renderItem(item, current));

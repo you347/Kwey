@@ -54,12 +54,12 @@ export async function refreshOutline(path) {
   const box = $('#outline-list');
   if (!box) return;
   if (!path) {
-    box.innerHTML = '<div class="panel-empty">未打开笔记</div>';
+    box.innerHTML = '<div class="panel-empty panel-empty--block">未打开笔记</div>';
     return;
   }
   if (isPlainPath(path)) {
     // 纯文本/CSV 不是 Markdown，服务端不会解析标题
-    box.innerHTML = '<div class="panel-empty">纯文本文件无大纲</div>';
+    box.innerHTML = '<div class="panel-empty panel-empty--block">纯文本文件无大纲</div>';
     return;
   }
   try {
@@ -67,7 +67,7 @@ export async function refreshOutline(path) {
     const headings = data && Array.isArray(data.headings) ? data.headings : [];
     box.innerHTML = '';
     if (!headings.length) {
-      box.innerHTML = '<div class="panel-empty">（无标题）</div>';
+      box.innerHTML = '<div class="panel-empty panel-empty--block">（无标题）</div>';
       return;
     }
     for (const h of headings) {
@@ -81,6 +81,6 @@ export async function refreshOutline(path) {
     }
   } catch (err) {
     // 面板内展示错误，避免静默吞掉（隐藏面板时不影响用户）
-    box.innerHTML = `<div class="panel-empty">${escapeHtml(err.message)}</div>`;
+    box.innerHTML = `<div class="panel-empty panel-empty--block">${escapeHtml(err.message)}</div>`;
   }
 }

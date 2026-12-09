@@ -3,7 +3,7 @@
 
 import { api, reportError } from './api.js';
 import { state, emit, on } from './state.js';
-import { toast, confirmDialog, copyPath, $ } from './utils.js';
+import { toast, confirmDialog, copyPath, $, escapeHtml } from './utils.js';
 import { askText } from './dialog.js';
 import { showContextMenu } from './contextmenu.js';
 import { scanUnreviewed, invalidate } from './provenance.js';
@@ -17,9 +17,15 @@ let unreviewedPaths = new Set();
 let scanning = false;
 let scanMeta = null;
 let scanSeq = 0;
+let treeLoaded = false;   // 首次加载前展示骨架，避免空白闪一下
 
 function icon(id) {
   return `<svg class="icon" aria-hidden="true"><use href="#${id}"/></svg>`;
+}
+
+function skeletonHtml(rows = 6) {
+  return `<div class="panel-skeleton" aria-hidden="true">${
+    '<span class="panel-skeleton__row"></span>'.repeat(rows)}</div>`;
 }
 
 /** 图片缩略图地址（服务端会做格式转换/消毒）。 */
@@ -129,12 +135,29 @@ export async function revealPath(path) {
 
 export async function refreshTree() {
   if (!treeEl) return;
+  if (!treeLoaded) treeEl.innerHTML = skeletonHtml();
   try {
     const tree = await api.get('/api/tree');
     lastTree = Array.isArray(tree) ? tree : [];
+    treeLoaded = true;
     if (onlyUnreviewed) await applyUnreviewedScan();
     renderCurrentTree();
-  } catch (err) { reportError(err); }
+  } catch (err) {
+    reportError(err);
+    // 已有内容时保留旧树，只在首次加载失败时给面板内错误态（含重试）
+    if (!treeLoaded) renderTreeError(err);
+  }
+}
+
+function renderTreeError(err) {
+  treeEl.innerHTML = `
+    <div class="panel-empty panel-empty--block">
+      <span>文件树加载失败：${escapeHtml(err && err.message ? err.message : String(err))}</span>
+      <button type="button" class="btn btn--mini" data-act="retry">重试</button>
+    </div>`;
+  treeEl.querySelector('[data-act="retry"]')?.addEventListener('click', () => {
+    refreshTree();
+  });
 }
 
 function renderCurrentTree() {
@@ -142,7 +165,7 @@ function renderCurrentTree() {
   treeEl.innerHTML = '';
   if (!lastTree.length) {
     treeEl.innerHTML = `
-      <div class="panel-empty panel-empty--action">
+      <div class="panel-empty panel-empty--block panel-empty--action">
         <span>该文件夹为空。它已是知识库根目录，Kwey 只在其内部读写。</span>
         <button id="btn-switch-vault" class="btn btn--mini" type="button">选择其他文件夹…</button>
       </div>`;
@@ -153,7 +176,7 @@ function renderCurrentTree() {
   }
   const rendered = renderNodes(lastTree, treeEl, onlyUnreviewed);
   if (onlyUnreviewed && rendered === 0) {
-    treeEl.innerHTML = '<div class="panel-empty">没有 Agent 改写未审的笔记</div>';
+    treeEl.innerHTML = '<div class="panel-empty panel-empty--block">没有 Agent 改写未审的笔记</div>';
   }
 }
 
@@ -180,6 +203,8 @@ function renderNodes(nodes, container, filtered = false) {
     wrap.className = 'tree-node';
     const row = document.createElement('div');
     row.className = `tree-row${node.path === state.activePath ? ' tree-row--active' : ''}`;
+    // 筛选态下给待审笔记加标记类（左侧告警色指示条）
+    if (filtered && unreviewedPaths.has(node.path)) row.classList.add('tree-row--unreviewed');
     row.dataset.path = node.path;
     row.dataset.type = node.type;
 
@@ -274,11 +299,16 @@ function renderNodes(nodes, container, filtered = false) {
 function toggleDir(path, childrenEl, iconEl) {
   if (expandedDirs.has(path)) {
     expandedDirs.delete(path);
+    childrenEl.classList.remove('is-expanding');
     childrenEl.classList.add('collapsed');
     iconEl.innerHTML = icon('i-folder');
   } else {
     expandedDirs.add(path);
     childrenEl.classList.remove('collapsed');
+    // 展开动画只由 toggle 触发，整树重绘时不闪
+    childrenEl.classList.remove('is-expanding');
+    void childrenEl.offsetWidth;
+    childrenEl.classList.add('is-expanding');
     iconEl.innerHTML = icon('i-folder-open');
   }
 }

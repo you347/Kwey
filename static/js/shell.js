@@ -41,10 +41,17 @@ export function initShell() {
   bindResizer($('#right-resizer'), 'right');
   bindPanelSearch();
   initRibbonTips();
+  decorateRibbon();
+
+  $all('.panel-tabs').forEach((tabs) => {
+    tabs.addEventListener('scroll', syncTabsOverflow, { passive: true });
+  });
+  window.addEventListener('resize', syncTabsOverflow);
 
   applyWidths(readWidths());
   activatePanel('left', active.left, false);
   activatePanel('right', active.right, false);
+  syncTabsOverflow();
 }
 
 /** vault 就绪后按 settings 恢复面板与宽度（state.settings 此时已加载）。 */
@@ -134,6 +141,51 @@ function initRibbonTips() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
 }
 
+/* ------------------------------------------------------------------ ribbon 分组节奏 */
+/** 主分组 13 个按钮之间插入细分隔线，切成「库 / 动作 / 导航 / 维护」四段；纯视觉，不改点击语义。 */
+function decorateRibbon() {
+  const ribbon = $('#ribbon');
+  if (!ribbon || ribbon.dataset.decorated === '1') return;
+  const group = ribbon.querySelector('.ribbon__group');
+  if (!group) return;
+  const btns = [...group.querySelectorAll(':scope > .ribbon__btn')];
+  // 下标 = 在该按钮之后插入分隔线：知识库后 / 视图后 / 大纲后
+  [1, 5, 10].forEach((idx) => {
+    const btn = btns[idx];
+    if (!btn) return;
+    const sep = document.createElement('span');
+    sep.className = 'ribbon__sep';
+    sep.setAttribute('aria-hidden', 'true');
+    btn.after(sep);
+  });
+  ribbon.dataset.decorated = '1';
+}
+
+/* ------------------------------------------------------------------ 面板 tab 条视觉增强 */
+const TAB_FADE_START = 'panel-tabs--fade-start';
+const TAB_FADE_END = 'panel-tabs--fade-end';
+
+/** 单行滚动后按 scrollLeft 打边缘渐隐标记，提示两侧还有 tab。 */
+function syncTabsOverflow() {
+  $all('.panel-tabs').forEach((tabs) => {
+    const over = tabs.scrollWidth - tabs.clientWidth;
+    tabs.classList.toggle(TAB_FADE_END, over > 1 && tabs.scrollLeft < over - 1);
+    tabs.classList.toggle(TAB_FADE_START, tabs.scrollLeft > 1);
+  });
+}
+
+/** 把当前 tab 滚进视野（只动 tab 条自身滚动，不影响外层布局）。 */
+function revealActiveTab(side) {
+  const tabs = $(side === 'left' ? '#left-tabs' : '#right-tabs');
+  if (!tabs) return;
+  const btn = tabs.querySelector('button.panel-tab--active');
+  if (!btn) return;
+  const left = btn.offsetLeft;
+  const right = left + btn.offsetWidth;
+  if (left < tabs.scrollLeft) tabs.scrollLeft = Math.max(0, left - 8);
+  else if (right > tabs.scrollLeft + tabs.clientWidth) tabs.scrollLeft = right - tabs.clientWidth + 8;
+}
+
 /* ------------------------------------------------------------------ 面板切换 */
 export function activatePanel(side, name, persist = true) {
   const list = side === 'left' ? LEFT_PANELS : RIGHT_PANELS;
@@ -149,12 +201,16 @@ export function activatePanel(side, name, persist = true) {
     view.classList.toggle('hidden', view.dataset.panel !== name);
   });
   tabs.querySelectorAll('button').forEach((btn) => {
-    btn.classList.toggle('panel-tab--active', btn.dataset.panel === name);
+    const on = btn.dataset.panel === name;
+    btn.classList.toggle('panel-tab--active', on);
+    btn.setAttribute('aria-selected', String(on));
   });
   $all('#ribbon .ribbon__btn[data-panel]').forEach((btn) => {
     if (btn.dataset.side !== side) return;
     btn.classList.toggle('ribbon__btn--active', btn.dataset.panel === name);
   });
+  revealActiveTab(side);
+  syncTabsOverflow();
 
   if (persist) {
     const key = side === 'left' ? 'left_panel' : 'right_panel';
@@ -223,6 +279,8 @@ function bindPanelSearch() {
   const input = $('#panel-search-input');
   const results = $('#panel-search-results');
   if (!input || !results) return;
+  // 首次打开即给出空态提示，而不是一块空白
+  results.innerHTML = '<div class="panel-empty panel-empty--block">输入关键词，支持 path: tag: file: 操作符</div>';
   let timer = null;
   input.addEventListener('input', () => {
     clearTimeout(timer);
@@ -240,13 +298,15 @@ function bindPanelSearch() {
 
 async function runPanelSearch(q, results) {
   if (!q.trim()) {
-    results.innerHTML = '<div class="panel-empty">输入关键词，支持 path: tag: file: 操作符</div>';
+    results.innerHTML = '<div class="panel-empty panel-empty--block">输入关键词，支持 path: tag: file: 操作符</div>';
     return;
   }
+  results.innerHTML = `<div class="panel-skeleton" aria-hidden="true">${
+    '<span class="panel-skeleton__row"></span>'.repeat(5)}</div>`;
   try {
     const data = await api.get('/api/search', { q, limit: 50 });
     if (!data.hits.length) {
-      results.innerHTML = '<div class="panel-empty">无匹配笔记</div>';
+      results.innerHTML = '<div class="panel-empty panel-empty--block">无匹配笔记</div>';
       return;
     }
     results.innerHTML = data.hits.map((hit) => `
@@ -259,7 +319,7 @@ async function runPanelSearch(q, results) {
       el.addEventListener('click', () => emit('open-note', el.dataset.path));
     });
   } catch (err) {
-    results.innerHTML = `<div class="panel-empty">${escapeHtml(err.message)}</div>`;
+    results.innerHTML = `<div class="panel-empty panel-empty--block">${escapeHtml(err.message)}</div>`;
   }
 }
 
