@@ -4,7 +4,7 @@
 
 import { api, authHeaders, renewToken } from './api.js';
 import { state, on, emit } from './state.js';
-import { activatePanel } from './shell.js';
+import { activatePanel, currentPanel } from './shell.js';
 import { $, escapeHtml, toast, copyText, confirmDialog } from './utils.js';
 import { askConfirm } from './dialog.js';
 import { openSettings } from './settings/index.js';
@@ -16,6 +16,224 @@ let aborter = null;
 let providerReady = false;
 
 const EMPTY_HINT = '<div class="panel-empty">让内置智能体替你读写、整理笔记；打开的笔记会自动成为对话上下文。</div>';
+
+/* ------------------------------------------------------------------ LeiBox（按需加载）
+ * 组件只做视觉增强：加载失败 / WebGL 不可用 / 返回 null 时一律退回纯文字状态。
+ * 刻意用动态 import：thinking-orbs 约 350KB，只在聊天真正忙碌时才拉取。 */
+let leiboxModule = null;
+let leiboxLoading = null;
+let busyHandle = null;
+let busySeq = 0;
+let typingHandle = null;
+let typingSeq = 0;
+let pendingEl = null;
+
+function loadLeibox() {
+  if (leiboxModule) return Promise.resolve(leiboxModule);
+  if (!leiboxLoading) {
+    leiboxLoading = import('./leibox/index.js')
+      .then((mod) => { leiboxModule = mod; return mod; })
+      .catch((err) => {
+        console.warn('[chat] LeiBox 加载失败，已降级为原生忙碌态', err);
+        return null;
+      });
+  }
+  return leiboxLoading;
+}
+
+function prefersReducedMotion() {
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
+}
+
+/** 思考球的状态色跟随皮肤：纸墨暖橙、石墨蓝、极光紫；其它情况用默认 working。 */
+function busyStateForSkin() {
+  const skin = document.documentElement.dataset.skin || 'ink';
+  if (skin === 'slate') return 'connecting';
+  if (skin === 'aurora') return 'weaving';
+  return 'solving';
+}
+
+/** 组件在 shadow DOM 内自带演示页白底 / 内边距；注入一小段样式让动画落在面板背景上。 */
+function polishSurface(host, css) {
+  try {
+    const surface = host && host.querySelector('[data-motion-surface]');
+    const root = surface && surface.shadowRoot;
+    if (!root || root.querySelector('style[data-kwey-leibox]')) return;
+    const style = document.createElement('style');
+    style.dataset.kweyLeibox = '';
+    style.textContent = css;
+    root.appendChild(style);
+  } catch { /* 无 shadowRoot / 被浏览器限制时忽略，组件原样显示 */ }
+}
+
+/** 忙碌条：#chat-busy 的文字始终留在 DOM 里，orb 只做视觉点缀。 */
+async function mountBusyVisual() {
+  const busy = $('#chat-busy');
+  if (!busy || !streaming || currentPanel('right') !== 'chat') return;
+  if (busyHandle || busy.dataset.leiboxState === 'pending') return;
+  const host = busy.querySelector('.chat-busy__orb');
+  if (!host) return;
+  busy.dataset.leiboxState = 'pending';
+  const seq = ++busySeq;
+  const mod = await loadLeibox();
+  if (seq !== busySeq || !streaming || currentPanel('right') !== 'chat') {
+    busy.dataset.leiboxState = '';
+    return;
+  }
+  if (!mod) {
+    busy.dataset.leiboxState = '';
+    busy.classList.add('chat-busy--native');
+    return;
+  }
+  const handle = await mod.mountThinkingOrbs(host, {
+    state: busyStateForSkin(),
+    size: 20,
+    locale: 'zh',
+    showControls: false,
+    reducedMotion: prefersReducedMotion(),
+    height: 24,
+  });
+  if (seq !== busySeq || !streaming || currentPanel('right') !== 'chat') {
+    mod.destroyLeibox(handle);
+    host.textContent = '';
+    return;
+  }
+  busy.dataset.leiboxState = handle ? 'mounted' : 'native';
+  if (handle) {
+    busyHandle = handle;
+    busy.classList.add('chat-busy--leibox');
+    busy.classList.remove('chat-busy--native');
+    polishSurface(host, '.library-demo{background:transparent!important;color:inherit!important;padding:0!important;gap:0!important;min-height:0!important}.library-visual{display:grid!important;place-items:center!important;min-height:0!important}.orb-demo-panel{min-height:0!important;padding:0!important;gap:0!important}.orb-demo-well{width:20px!important;height:20px!important}.orb-demo-well canvas{transform:none!important}.orb-demo-status{display:none!important}');
+  } else {
+    busy.classList.add('chat-busy--native');
+  }
+}
+
+function destroyBusyVisual() {
+  busySeq += 1;
+  const busy = $('#chat-busy');
+  if (busy) {
+    busy.dataset.leiboxState = '';
+    busy.classList.remove('chat-busy--leibox', 'chat-busy--native');
+  }
+  if (busyHandle) {
+    if (leiboxModule) leiboxModule.destroyLeibox(busyHandle);
+    busyHandle = null;
+  }
+  const host = busy && busy.querySelector('.chat-busy__orb');
+  if (host) host.textContent = '';
+}
+
+/** 助手气泡在等待首个 token 时的点阵占位。 */
+async function mountTypingVisual(el) {
+  if (!el || !el.isConnected || !el.classList.contains('chat-msg--pending')) return;
+  const bubble = el.querySelector('.chat-msg__bubble');
+  const host = bubble && bubble.querySelector('.chat-typing');
+  if (!host || host.dataset.leiboxState) return;
+  host.dataset.leiboxState = 'pending';
+  const seq = ++typingSeq;
+  const mod = await loadLeibox();
+  if (seq !== typingSeq || !el.isConnected || !el.classList.contains('chat-msg--pending')) {
+    if (host.isConnected) host.dataset.leiboxState = '';
+    return;
+  }
+  if (!mod) {
+    host.dataset.leiboxState = 'native';
+    host.classList.add('chat-typing--native');
+    return;
+  }
+  const handle = await mod.mountAiGenerating(host, {
+    height: 96,
+    reducedMotion: prefersReducedMotion(),
+  });
+  if (seq !== typingSeq || !el.isConnected || !el.classList.contains('chat-msg--pending')) {
+    mod.destroyLeibox(handle);
+    host.textContent = '';
+    return;
+  }
+  host.dataset.leiboxState = handle ? 'mounted' : 'native';
+  if (handle) {
+    typingHandle = handle;
+    host.classList.add('chat-typing--leibox');
+    polishSurface(host, '.motion-body{--bg-primary:transparent;--surface-01:transparent;--text-secondary:var(--text-dim);--dot-base:color-mix(in srgb,var(--text) 16%,transparent);background:transparent!important}.title{display:none!important}.container{gap:0!important}.card{background:transparent!important;box-shadow:none!important;border-radius:0!important}');
+  } else {
+    host.classList.add('chat-typing--native');
+  }
+}
+
+/** 面板切走 / 折叠时停掉离屏动画（保留 DOM 语义，回来再按需重挂）。 */
+function destroyTypingVisual() {
+  typingSeq += 1;
+  if (typingHandle) {
+    if (leiboxModule) leiboxModule.destroyLeibox(typingHandle);
+    typingHandle = null;
+  }
+  document.querySelectorAll('#chat-messages .chat-typing').forEach((host) => {
+    host.textContent = '';
+    host.dataset.leiboxState = '';
+    host.classList.remove('chat-typing--leibox', 'chat-typing--native');
+  });
+}
+
+/** 首个 token 到达：销毁占位动画，气泡交给正文。 */
+function finishTyping(el) {
+  if (!el) return;
+  typingSeq += 1;
+  if (typingHandle) {
+    if (leiboxModule) leiboxModule.destroyLeibox(typingHandle);
+    typingHandle = null;
+  }
+  const host = el.querySelector('.chat-typing');
+  if (host) host.remove();
+  el.classList.remove('chat-msg--pending');
+  const bubble = el.querySelector('.chat-msg__bubble');
+  if (bubble) bubble.classList.remove('chat-msg__bubble--typing');
+  if (pendingEl === el) pendingEl = null;
+  // 占位气泡先占位时，工具步骤可能已经排在它后面；正文出现后挪到末尾保持对话顺序
+  const box = $('#chat-messages');
+  if (box && el.parentNode === box) box.appendChild(el);
+  if (!el.querySelector('.chat-actions')) el.appendChild(buildActions('assistant'));
+}
+
+/** 补齐外部 HTML 没有的装饰节点（保留 #chat-busy 原文字，加 aria-live）。 */
+function ensureChatDeco() {
+  const busy = $('#chat-busy');
+  if (busy && !busy.querySelector('.chat-busy__orb')) {
+    busy.textContent = '';
+    busy.setAttribute('role', 'status');
+    busy.setAttribute('aria-live', 'polite');
+    const orb = document.createElement('span');
+    orb.className = 'chat-busy__orb';
+    orb.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.className = 'chat-busy__text';
+    text.textContent = '智能体工作中…';
+    busy.append(orb, text);
+  }
+  const actions = $('.chat-input__actions');
+  if (actions && !actions.querySelector('.chat-input__hint')) {
+    const hint = document.createElement('span');
+    hint.className = 'chat-input__hint';
+    hint.textContent = 'Enter 发送 · Shift+Enter 换行';
+    actions.prepend(hint);
+  }
+}
+
+/** 右栏折叠 / 专注模式不会触发 panel-activated，这里补一次动画回收。 */
+function watchRightbarVisibility() {
+  const bar = $('#rightbar');
+  if (!bar || typeof MutationObserver === 'undefined') return;
+  new MutationObserver(() => {
+    if (bar.classList.contains('collapsed')) {
+      destroyBusyVisual();
+      destroyTypingVisual();
+      return;
+    }
+    if (currentPanel('right') !== 'chat') return;
+    if (streaming) mountBusyVisual().catch(() => {});
+    if (pendingEl && pendingEl.classList.contains('chat-msg--pending')) mountTypingVisual(pendingEl).catch(() => {});
+  }).observe(bar, { attributes: true, attributeFilter: ['class'] });
+}
 
 /* ------------------------------------------------------------------ 工作区上下文 */
 /* 跟随界面自动识别：打开笔记 → 本篇；切到「文件夹」→ 所在目录；智能体定位目录 /
@@ -96,6 +314,8 @@ function renderContext() {
 export function initChat() {
   if (initialized) return;
   initialized = true;
+  ensureChatDeco();
+  watchRightbarVisibility();
   $('#btn-chat-send').addEventListener('click', () => send());
   $('#btn-chat-stop').addEventListener('click', () => { if (aborter) aborter.abort(); });
   $('#btn-chat-clear').addEventListener('click', clearChat);
@@ -146,11 +366,22 @@ export function initChat() {
   });
   if (focusedPath()) setContext(focusedPath(), 'note');
   on('panel-activated', ({ side, name }) => {
-    if (side === 'right' && name === 'chat') {
+    if (side !== 'right') return;
+    if (name === 'chat') {
+      if (streaming) {
+        mountBusyVisual().catch(() => {});
+        if (pendingEl && pendingEl.classList.contains('chat-msg--pending')) {
+          mountTypingVisual(pendingEl).catch(() => {});
+        }
+      }
       refreshProvider()
         .then(() => { if (providerReady) $('#chat-input').focus(); })
         .catch(() => {});
+      return;
     }
+    // 切到其它面板：停掉离屏动画，回来再按需重挂
+    destroyBusyVisual();
+    destroyTypingVisual();
   });
   on('provider-changed', () => { refreshProvider().catch(() => {}); });
   refreshProvider().catch(() => {});
@@ -160,6 +391,8 @@ function clearChat() {
   if (streaming) { toast('回答进行中，请先停止', 'error'); return; }
   history = [];
   lastSentContext = null;
+  destroyTypingVisual();
+  pendingEl = null;
   $('#chat-messages').innerHTML = EMPTY_HINT;
 }
 
@@ -190,6 +423,8 @@ function syncButtons() {
   $('#btn-chat-send').disabled = !providerReady || streaming;
   $('#btn-chat-stop').classList.toggle('hidden', !streaming);
   $('#chat-busy').classList.toggle('hidden', !streaming);
+  if (streaming) mountBusyVisual().catch(() => {});
+  else destroyBusyVisual();
 }
 
 /* ------------------------------------------------------------------ 渲染 */
@@ -217,19 +452,8 @@ function messageId() {
   return `m${Date.now().toString(36)}-${msgSeq}`;
 }
 
-/** 消息 = 气泡 + 紧贴下方的操作条（复制 / 有用 / 没用 / 撤回）。 */
-function buildMessage(role, text, cut) {
-  firstHintRemoved();
-  const el = document.createElement('div');
-  el.className = `chat-msg chat-msg--${role}`;
-  el.dataset.id = messageId();
-  if (role === 'user' && Number.isFinite(cut)) el.dataset.cut = String(cut);
-
-  const bubble = document.createElement('div');
-  bubble.className = 'chat-msg__bubble';
-  bubble.textContent = text;
-  el.appendChild(bubble);
-
+/** 消息操作条（复制 / 有用 / 没用 / 撤回），与消息气泡解耦便于占位气泡复用。 */
+function buildActions(role) {
   const bar = document.createElement('div');
   bar.className = 'chat-actions';
   const action = (act, label, title) => {
@@ -249,12 +473,47 @@ function buildMessage(role, text, cut) {
     action('like', '有用', '这条回复有帮助（用于调整回复风格）');
     action('dislike', '没用', '这条回复没帮助（用于调整回复风格）');
   }
-  el.appendChild(bar);
+  return bar;
+}
+
+/** 消息 = 气泡 + 紧贴下方的操作条（复制 / 有用 / 没用 / 撤回）。 */
+function buildMessage(role, text, cut) {
+  firstHintRemoved();
+  const el = document.createElement('div');
+  el.className = `chat-msg chat-msg--${role}`;
+  el.dataset.id = messageId();
+  if (role === 'user' && Number.isFinite(cut)) el.dataset.cut = String(cut);
+
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-msg__bubble';
+  bubble.textContent = text;
+  el.appendChild(bubble);
+  el.appendChild(buildActions(role));
 
   $('#chat-messages').appendChild(el);
   scrollBottom();
   // 助手回复补一次 Markdown 渲染（同步先塞纯文本兜底；用户/报错气泡保持纯文本）
   if (role === 'assistant') renderAssistantMarkdown(bubble, text);
+  return el;
+}
+
+/** 等待首个 token 的助手占位：气泡里先放 LeiBox 点阵，成功取到文字后销毁。 */
+function addAssistantPending() {
+  firstHintRemoved();
+  const el = document.createElement('div');
+  el.className = 'chat-msg chat-msg--assistant chat-msg--pending';
+  el.dataset.id = messageId();
+
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-msg__bubble chat-msg__bubble--typing';
+  const host = document.createElement('div');
+  host.className = 'chat-typing';
+  host.setAttribute('aria-hidden', 'true');
+  bubble.appendChild(host);
+  el.appendChild(bubble);
+
+  $('#chat-messages').appendChild(el);
+  scrollBottom();
   return el;
 }
 
@@ -423,6 +682,10 @@ async function undoMessage(msg) {
     node.remove();
     node = next;
   }
+  if (pendingEl && !pendingEl.isConnected) {
+    destroyTypingVisual();
+    pendingEl = null;
+  }
   if (!document.querySelector('#chat-messages .chat-msg')) {
     $('#chat-messages').innerHTML = EMPTY_HINT;
   }
@@ -545,6 +808,11 @@ async function run(body) {
   let renderTimer = null;
   let sawDelta = false;   // 已收到增量片段：终态 message 作为「最终全文」覆盖而非追加
 
+  // 先摆一个「等待首个 token」占位：LeiBox ai-generating，失败时纯文字圆点
+  pendingEl = addAssistantPending();
+  assistantEl = pendingEl;
+  mountTypingVisual(pendingEl).catch(() => {});
+
   const flushAssistantRender = () => {
     renderTimer = null;
     if (!assistantEl || !assistantEl.isConnected) return;
@@ -565,12 +833,14 @@ async function run(body) {
       assistantText = text;
       return;
     }
+    if (assistantEl.classList.contains('chat-msg--pending')) finishTyping(assistantEl);
     assistantText += text;
     const bubble = assistantEl.querySelector('.chat-msg__bubble');
     // 已渲染为 Markdown 的气泡不在每个片段里回退成纯文本（避免闪烁），
     // 由 120ms 节流的重渲染递进；尚未渲染成功时先更新纯文本，保证不丢字。
-    if (bubble && !bubble.classList.contains('chat-markdown')) {
-      bubble.textContent = assistantText;
+    if (bubble) {
+      bubble.classList.add('is-streaming');
+      if (!bubble.classList.contains('chat-markdown')) bubble.textContent = assistantText;
     }
     if (isNearBottom()) scrollBottom();
     scheduleRender();
@@ -583,6 +853,7 @@ async function run(body) {
       assistantText = text;
       return;
     }
+    if (assistantEl.classList.contains('chat-msg--pending')) finishTyping(assistantEl);
     assistantText = text;
     const bubble = assistantEl.querySelector('.chat-msg__bubble');
     if (bubble && !bubble.classList.contains('chat-markdown')) bubble.textContent = text;
@@ -617,6 +888,15 @@ async function run(body) {
       window.clearTimeout(renderTimer);
       flushAssistantRender();
     }
+    if (assistantEl && assistantEl.isConnected) {
+      const bubble = assistantEl.querySelector('.chat-msg__bubble');
+      if (bubble) bubble.classList.remove('is-streaming');
+    }
+    // 一个 token 都没等到（报错 / 立即停止）：撤掉占位气泡，错误信息单独一条
+    if (pendingEl && pendingEl.isConnected && pendingEl.classList.contains('chat-msg--pending')) {
+      pendingEl.remove();
+    }
+    pendingEl = null;
     assistantEl = null;
     assistantText = '';
     sawDelta = false;

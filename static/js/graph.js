@@ -178,6 +178,7 @@ class GraphView {
     this.canvas = null;
     this.ctx = null;
     this.tip = null;
+    this.hint = null;
     this.palette = null;
     this.dpr = 1;
 
@@ -750,6 +751,17 @@ class GraphView {
     this.tip.className = 'graph-tip';
     this.tip.hidden = true;
     this.container.appendChild(this.tip);
+    this.ensureHint();
+  }
+
+  /** 本地图谱容器底部的操作提示（纯提示，不参与布局与命中）。 */
+  ensureHint() {
+    if (this.kind !== 'local') return;
+    if (this.hint && this.hint.parentNode === this.container) return;
+    this.hint = document.createElement('div');
+    this.hint.className = 'graph-hint';
+    this.hint.textContent = '滚轮缩放 · 拖空白平移 · 双击复位';
+    this.container.appendChild(this.hint);
   }
 
   syncCanvasSize() {
@@ -1053,7 +1065,7 @@ class GraphView {
       this.palette = readPalette(this.container);
       if (this.canvas) this.requestDraw();
     });
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-skin'] });
   }
 
   /** Canvas 的位图尺寸不会随 CSS 拉伸，容器尺寸变化后需要按包围盒重新适配。 */
@@ -1195,8 +1207,9 @@ class GraphView {
     const th = this.tip.offsetHeight;
     const left = Math.min(Math.max(4, e.clientX - rect.left + 14), Math.max(4, rect.width - tw - 4));
     const top = Math.min(Math.max(4, e.clientY - rect.top + 14), Math.max(4, rect.height - th - 4));
-    this.tip.style.left = `${left}px`;
-    this.tip.style.top = `${top}px`;
+    // 位置走 CSS 变量，颜色 / 圆角 / 阴影全部在 rightbar.css 里用 token 定义
+    this.tip.style.setProperty('--tip-x', `${left}px`);
+    this.tip.style.setProperty('--tip-y', `${top}px`);
   }
 
   hideTip() {
@@ -1968,18 +1981,20 @@ function resolveCollisions(list, { iterations = 3, bounds = null } = {}) {
 function readPalette(root) {
   const cs = getComputedStyle(root || document.documentElement);
   const v = (name) => cs.getPropertyValue(name).trim();
+  // 背景取 --bg-panel：比 --bg 提亮一档，深色皮肤下不会死黑，与本地画布 CSS 背景一致。
+  // 变量缺失时退回 CSS 系统色关键字，不写死任何十六进制 / rgba。
   return {
-    bg: v('--bg') || '#1b1e1f',
-    nodeFill: v('--bg-alt') || '#222527',
-    nodeStroke: v('--text-dim') || '#6f7874',
-    hover: v('--bg-hover') || '#24282a',
-    accent: v('--accent') || '#35c9a6',
-    accentFaint: v('--accent-faint') || 'rgba(53,201,166,0.14)',
-    border: v('--border-strong') || 'rgba(255,255,255,0.14)',
-    broken: v('--broken') || '#f0616d',
-    textSecondary: v('--text-secondary') || '#b9c1bd',
-    textStrong: v('--text') || '#e6eae7',
-    textDim: v('--text-dim') || '#6f7874',
+    bg: v('--bg-panel') || 'Canvas',
+    nodeFill: v('--bg-elevated') || 'Canvas',
+    nodeStroke: v('--text-dim') || 'GrayText',
+    hover: v('--bg-hover') || 'Canvas',
+    accent: v('--accent') || 'LinkText',
+    accentFaint: v('--accent-faint') || 'transparent',
+    border: v('--border-strong') || 'GrayText',
+    broken: v('--broken') || 'CanvasText',
+    textSecondary: v('--text-secondary') || 'CanvasText',
+    textStrong: v('--text') || 'CanvasText',
+    textDim: v('--text-dim') || 'GrayText',
     font: cs.fontFamily || 'system-ui, sans-serif',
   };
 }

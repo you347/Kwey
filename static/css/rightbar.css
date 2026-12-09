@@ -1,3 +1,793 @@
 /* ============ 右侧面板（反链 / 本地图谱 / 内置智能体） ============
    归属：右栏负责人独占本文件。通用面板结构在 panels.css，本文件只覆盖右栏特有部分。
-   约束：只用 themes.css 的变量；不改类名（JS 与 known-selectors 依赖）。 */
+   约束：只用 themes.css 的变量；不改类名（JS 与 known-selectors 依赖）。
+
+   语言：与左栏同源（tab 下划线 + 分组标题 + 行式列表），但更「阅读型」——
+   行距更宽、卡片更少、装饰只保留左侧 2px 指示条与 hover 提亮。 */
+
+#rightbar {
+  --rightbar-gutter: 14px;
+  container-type: inline-size;
+}
+
+/* ---------------- 面板 tab：三等分 + 底部指示线 ---------------- */
+#right-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--border-faint);
+  background: transparent;
+  overflow: hidden;
+}
+#right-tabs button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-1) ease, background-color var(--dur-1) ease;
+}
+#right-tabs button:hover { color: var(--text); background: color-mix(in srgb, var(--bg-hover) 62%, transparent); }
+#right-tabs button:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+#right-tabs button.panel-tab--active { color: var(--accent); background: transparent; font-weight: 600; }
+#right-tabs button.panel-tab--active::after {
+  content: "";
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: -1px;
+  height: 2px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--accent);
+}
+
+/* ---------------- 面板骨架：头 / 滚动区 ---------------- */
+#rightbar .sidebar__panels { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+#rightbar .panel-view { min-height: 0; }
+#panel-backlinks { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-bottom: var(--sp-4); }
+#panel-graph, #panel-chat { overflow: hidden; }
+
+#rightbar .sidebar__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  flex: none;
+  gap: var(--sp-2);
+  padding: 10px var(--rightbar-gutter) 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: none;
+  color: var(--text-secondary);
+}
+#rightbar .sidebar__header > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#rightbar .sidebar__header-actions { display: flex; align-items: center; gap: var(--sp-1); flex: none; }
+/* 头部操作统一为无框文字按钮：默认退后，hover / 激活才显形 */
+#rightbar .sidebar__header .btn--mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: calc(var(--font-ui) + 9px);
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+  transition: color var(--dur-1) ease, background-color var(--dur-1) ease, border-color var(--dur-1) ease;
+}
+#rightbar .sidebar__header .btn--mini:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+  border-color: var(--border-faint);
+}
+#rightbar .sidebar__header .btn--mini:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+/* 分组标题的数量徽标（backlinks.js 注入） */
+.panel-group__count {
+  flex: none;
+  min-width: 1.7em;
+  padding: 0 5px;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.65;
+  letter-spacing: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 反向链接 / 未链接提及：行式列表 ---------------- */
+#panel-backlinks .sidebar__section { padding-bottom: var(--sp-2); }
+#panel-backlinks .sidebar__section + .sidebar__section {
+  margin-top: var(--sp-2);
+  border-top: 1px solid var(--border-faint);
+}
+/* 分组标题吸顶：滚动长列表时仍能看出当前组 */
+#panel-backlinks .sidebar__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: color-mix(in srgb, var(--bg-alt) 88%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+#rightbar .backlinks,
+#rightbar .unlinked { padding: 2px var(--rightbar-gutter) var(--sp-3); font-size: var(--fs-sm); }
+
+#rightbar .backlink-item {
+  position: relative;
+  margin: 0 0 2px;
+  padding: 8px 10px 9px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--dur-1) ease;
+}
+/* 左侧 2px 指示条：默认 faint，hover 时点亮为强调色 */
+#rightbar .backlink-item::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--border-faint);
+  transition: background-color var(--dur-1) ease;
+}
+#rightbar .backlink-item:hover { background: var(--bg-hover); }
+#rightbar .backlink-item:hover::before { background: var(--accent); }
+#rightbar .backlink-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+#rightbar .backlink-item:active { background: color-mix(in srgb, var(--bg-hover) 70%, var(--bg-panel)); }
+
+#rightbar .backlink-item__title {
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#rightbar .backlink-item__snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+#rightbar .backlink-item__snippet mark {
+  padding: 0 1px;
+  border-radius: var(--radius-sm);
+  background: var(--mark);
+  color: var(--text);
+}
+#rightbar .backlink-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#rightbar .backlink-item__meta .icon { flex: none; width: 12px; height: 12px; opacity: 0.8; }
+
+#rightbar .backlink-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-top: 7px;
+}
+#rightbar .backlink-item__actions .btn--mini {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-dim);
+  transition: color var(--dur-1) ease, background-color var(--dur-1) ease, border-color var(--dur-1) ease;
+}
+#rightbar .backlink-item__actions .btn--mini:hover {
+  color: var(--accent);
+  background: var(--accent-faint);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+#rightbar .backlink-item__actions .ignore-btn:hover {
+  color: var(--text-secondary);
+  background: var(--bg-panel);
+  border-color: var(--border-faint);
+}
+#rightbar .linkify-btn { margin-top: 0; }
+
+/* ---------------- 通用空态 ---------------- */
+#rightbar .panel-empty {
+  margin: 6px var(--rightbar-gutter) var(--sp-4);
+  padding: 16px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-panel) 52%, transparent);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.75;
+  text-align: center;
+}
+#rightbar .panel-empty--error {
+  border-color: color-mix(in srgb, var(--broken) 48%, transparent);
+  background: color-mix(in srgb, var(--broken) 6%, transparent);
+  color: var(--broken);
+}
+#rightbar .panel-empty__hint {
+  margin-top: 4px;
+  color: color-mix(in srgb, var(--text-dim) 82%, transparent);
+  font-size: 10.5px;
+  line-height: 1.65;
+}
+/* 聊天首屏提示放在消息流里：左对齐、更紧凑 */
+#rightbar #chat-messages > .panel-empty {
+  margin: 2px 0;
+  padding: 12px 12px;
+  text-align: left;
+}
+
+/* ---------------- 本地图谱 ---------------- */
+#rightbar .graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 0 var(--rightbar-gutter) var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+#rightbar .graph-toolbar__field {
+  flex: 0 0 calc(50% - 4px);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+#rightbar .graph-toolbar__label { font-size: 10px; letter-spacing: 0.08em; color: var(--text-dim); }
+#rightbar .graph-toolbar__select {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  min-height: 24px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+#rightbar .graph-toolbar__select:focus { outline: none; border-color: var(--accent); }
+#rightbar .graph-toolbar__check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+#rightbar .graph-toolbar__check input { min-height: 0; margin: 0; accent-color: var(--accent); }
+#rightbar .graph-toolbar__count {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#rightbar .graph-toolbar .btn { flex: none; }
+
+#rightbar .graph-depth {
+  display: inline-flex;
+  padding: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+}
+#rightbar .graph-depth__btn {
+  padding: 1px 8px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.7;
+  cursor: pointer;
+  transition: color var(--dur-1) ease, background-color var(--dur-1) ease;
+}
+#rightbar .graph-depth__btn + .graph-depth__btn { border-left: 0; }
+#rightbar .graph-depth__btn:hover { color: var(--text); background: var(--bg-hover); }
+#rightbar .graph-depth__btn.is-active { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+
+/* 画布：比 --bg 提亮一档并叠一层极淡的强调色晕，深色皮肤不死黑 */
+#rightbar .graph-canvas--local {
+  flex: 1;
+  min-height: 220px;
+  margin: 0 var(--rightbar-gutter) var(--rightbar-gutter);
+  overflow: hidden;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-md);
+  background:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 5%, transparent) 1px, transparent 0) 0 0 / 18px 18px,
+    radial-gradient(120% 85% at 50% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 62%),
+    var(--bg-panel);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+#rightbar .graph-canvas--local.is-panning { cursor: grabbing; }
+
+/* 节点 / 连线：与皮肤同源，标签加同色描边提升可读性 */
+#rightbar .graph-link { stroke: color-mix(in srgb, var(--text) 18%, transparent); stroke-width: 1.1; }
+#rightbar .graph-link--focus { stroke: color-mix(in srgb, var(--accent) 82%, transparent); stroke-width: 1.6; }
+#rightbar .graph-node circle {
+  fill: var(--bg-elevated);
+  stroke: color-mix(in srgb, var(--text) 28%, transparent);
+  stroke-width: 1.2;
+  transition: fill var(--dur-1) ease, stroke var(--dur-1) ease, stroke-width var(--dur-1) ease;
+}
+#rightbar .graph-node:hover circle { fill: var(--bg-hover); stroke: var(--accent); }
+#rightbar .graph-node--focus circle {
+  fill: var(--accent-faint);
+  stroke: var(--accent);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 30%, transparent));
+}
+#rightbar .graph-node--selected circle { stroke: var(--accent-2); stroke-width: 2.2; }
+#rightbar .graph-node--pinned circle { stroke-dasharray: 2 2; }
+#rightbar .graph-node--dragging circle {
+  stroke: var(--accent);
+  stroke-width: 2.6;
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+#rightbar .graph-node--neighbor circle { stroke: color-mix(in srgb, var(--accent) 65%, transparent); stroke-width: 1.6; }
+#rightbar .graph-node text {
+  fill: var(--text-secondary);
+  font-size: 10.5px;
+  paint-order: stroke;
+  stroke: var(--bg-panel);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+  text-anchor: middle;
+}
+#rightbar .graph-node--focus text { fill: var(--text); font-weight: 600; }
+
+/* 断链幽灵：虚线描边 + 斜体标签，点击只提示不跳转 */
+#rightbar .graph-link--broken { stroke: var(--broken); stroke-width: 1.1; opacity: 0.65; }
+#rightbar .graph-node--broken circle {
+  fill: transparent;
+  stroke: var(--broken);
+  stroke-width: 1.3;
+  stroke-dasharray: 3 3;
+}
+#rightbar .graph-node--broken:hover circle { fill: color-mix(in srgb, var(--broken) 10%, transparent); }
+#rightbar .graph-node--broken text { fill: var(--text-dim); font-style: italic; }
+
+/* 悬浮提示：位置由 graph.js 写入 --tip-x / --tip-y，不再内联 left/top */
+#rightbar .graph-tip,
+#overlay-graph .graph-tip {
+  position: absolute;
+  left: var(--tip-x, 0px);
+  top: var(--tip-y, 0px);
+  max-width: min(300px, calc(100% - 16px));
+  padding: 3px 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: var(--shadow-soft);
+  pointer-events: none;
+}
+/* 底部操作提示：平时淡出，悬停画布时抬起 */
+#rightbar .graph-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  z-index: 3;
+  max-width: calc(100% - 16px);
+  padding: 1px 9px;
+  overflow: hidden;
+  transform: translateX(-50%);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1.7;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0.7;
+  transition: opacity var(--dur-1) ease;
+}
+#rightbar .graph-canvas:hover .graph-hint { opacity: 0.95; }
+#rightbar .graph-empty {
+  padding: 0 18px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.75;
+  text-align: center;
+}
+
+/* ---------------- 内置智能体（聊天） ---------------- */
+#rightbar #panel-chat { padding: 0; }
+#rightbar .chat-setup {
+  margin: var(--sp-2) var(--rightbar-gutter);
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 36%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.65;
+}
+#rightbar .chat-setup p { margin: 0 0 7px; }
+
+#rightbar .chat-messages {
+  gap: 10px;
+  padding: 10px var(--rightbar-gutter) 6px;
+  font-size: var(--font-chat);
+  line-height: 1.72;
+}
+
+/* 角色标签：小号、次要色，不抢正文 */
+#rightbar .chat-msg { position: relative; gap: 3px; }
+#rightbar .chat-msg::before {
+  content: "你";
+  padding: 0 2px 1px;
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+#rightbar .chat-msg--user::before { align-self: flex-end; }
+#rightbar .chat-msg--assistant::before { content: "助手"; }
+#rightbar .chat-msg--pending::before { content: "助手"; }
+#rightbar .chat-msg--error::before { content: "错误"; color: var(--broken); }
+
+#rightbar .chat-msg__bubble {
+  max-width: 94%;
+  padding: 8px 11px;
+  border-radius: var(--radius-lg);
+  font-size: var(--font-chat);
+  line-height: 1.72;
+}
+#rightbar .chat-msg--user .chat-msg__bubble {
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  border-bottom-right-radius: var(--radius-sm);
+  background: var(--accent-faint);
+  color: var(--text);
+}
+#rightbar .chat-msg--assistant .chat-msg__bubble {
+  border: 1px solid var(--border-faint);
+  border-bottom-left-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-panel) 86%, transparent);
+  box-shadow: var(--shadow-soft);
+}
+#rightbar .chat-msg--error .chat-msg__bubble {
+  border: 1px dashed color-mix(in srgb, var(--broken) 55%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--broken) 7%, transparent);
+  color: var(--broken);
+  font-size: var(--fs-xs);
+}
+#rightbar .chat-msg--pending .chat-msg__bubble {
+  padding: 4px 5px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 等待首个 token：LeiBox ai-generating 占位，失败时退化为纯文字圆点 */
+#rightbar .chat-typing {
+  width: 100%;
+  min-width: 150px;
+  min-height: 42px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+#rightbar .chat-typing--native {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 6px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+#rightbar .chat-typing--native::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: chat-typing-pulse calc(var(--dur-3) * 4) var(--ease-out) infinite;
+}
+#rightbar .chat-typing--native::after { content: "正在生成回答…"; }
+
+/* 操作条 */
+#rightbar .chat-actions { margin-top: 2px; padding: 0 2px; opacity: 0.5; }
+#rightbar .chat-msg:hover .chat-actions,
+#rightbar .chat-msg:focus-within .chat-actions { opacity: 1; }
+#rightbar .chat-action { line-height: 1.7; }
+
+/* Markdown 回复：右栏更紧凑的块距 */
+#rightbar .chat-markdown p { margin: 0 0 0.55em; }
+#rightbar .chat-markdown p:last-child { margin-bottom: 0; }
+#rightbar .chat-markdown ul,
+#rightbar .chat-markdown ol { margin: 0 0 0.55em; padding-left: 1.3em; }
+#rightbar .chat-markdown li { margin: 0.15em 0; }
+#rightbar .chat-markdown code {
+  border-color: var(--border-faint);
+  background: var(--code-bg, var(--bg-panel));
+  font-size: 0.9em;
+}
+#rightbar .chat-markdown pre {
+  padding: 8px 10px;
+  border-color: var(--border-faint);
+  border-radius: var(--radius-md);
+  background: var(--code-bg, var(--bg-panel));
+}
+#rightbar .chat-code-copy { background: var(--bg-panel); }
+#rightbar .chat-markdown table { font-size: var(--fs-xs); }
+#rightbar .chat-markdown th { background: var(--bg-alt); }
+
+/* 工具调用 / 结果：左缘状态条 + 等宽函数名 */
+#rightbar .chat-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-faint);
+  border-left: 2px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-panel) 70%, transparent);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+#rightbar .chat-step__status { flex: none; width: 1em; text-align: center; }
+#rightbar .chat-step__name { color: var(--text); font-family: var(--font-mono); font-size: 0.96em; }
+#rightbar .chat-step__args {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#rightbar .chat-step__error { flex-basis: 100%; color: var(--broken); }
+
+/* 引用来源：助手消息里的来源折叠 / 行内引用（数据侧接入后直接可用） */
+#rightbar .chat-sources {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-faint);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+#rightbar .chat-sources summary { cursor: pointer; color: var(--text-dim); }
+#rightbar .chat-sources summary:hover { color: var(--text-secondary); }
+#rightbar .chat-sources ul { margin: 5px 0 0; padding-left: 1.2em; }
+#rightbar .chat-sources li { margin: 2px 0; }
+#rightbar .chat-cite {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+#rightbar .chat-cite:hover { text-decoration: underline; }
+
+/* 流式输出光标（chat.js 在气泡上切换 .is-streaming）
+   Markdown 渲染后气泡里是块级元素，光标挂在最后一个文本块内部才不会被挤到下一行。 */
+#rightbar .chat-msg__bubble.is-streaming:not(.chat-markdown)::after,
+#rightbar .chat-msg__bubble.is-streaming.chat-markdown > p:last-child::after,
+#rightbar .chat-msg__bubble.is-streaming.chat-markdown > ul:last-child > li:last-child::after,
+#rightbar .chat-msg__bubble.is-streaming.chat-markdown > ol:last-child > li:last-child::after,
+#rightbar .chat-msg__bubble.is-streaming.chat-markdown > blockquote:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.16em;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  animation: chat-caret calc(var(--dur-3) * 4) steps(2, end) infinite;
+}
+
+/* 消息流里的上下文切换提示 */
+#rightbar .chat-context-note {
+  align-self: center;
+  max-width: 100%;
+  padding: 1px 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.7;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 忙碌态：thinking-orbs + 仍可读的文字状态 */
+#rightbar .chat-busy {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 2px var(--rightbar-gutter) 6px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+#rightbar .chat-busy__orb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+}
+#rightbar .chat-busy__orb:empty { display: none; }
+#rightbar .chat-busy__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#rightbar .chat-busy--native .chat-busy__text { animation: chat-busy-pulse calc(var(--dur-3) * 6) var(--ease-out) infinite; }
+
+/* 输入区 */
+#rightbar .chat-input {
+  padding: 8px var(--rightbar-gutter) 10px;
+  border-top: 1px solid var(--border-faint);
+  background: color-mix(in srgb, var(--bg-alt) 55%, transparent);
+}
+#rightbar .chat-context {
+  gap: 6px;
+  margin-bottom: var(--sp-2);
+  padding: 5px 7px;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-panel) 62%, transparent);
+  font-size: var(--fs-xs);
+}
+#rightbar .chat-context__path { color: var(--text-secondary); }
+#rightbar .chat-context__name { flex: 1 1 auto; font-weight: 500; }
+#rightbar .chat-context__dir { flex: 0 1 auto; max-width: 46%; color: var(--text-dim); }
+#rightbar .chat-context__dir:empty { display: none; }
+#rightbar .chat-context__dir::before { content: "·"; margin-right: 4px; color: var(--text-dim); }
+#rightbar .chat-context__scope {
+  padding: 1px 3px;
+  border-color: var(--border-faint);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+#rightbar .chat-input textarea {
+  min-height: 44px;
+  max-height: 132px;
+  padding: 7px 9px;
+  border-color: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-size: var(--font-chat);
+  line-height: 1.6;
+}
+#rightbar .chat-input textarea:focus {
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--border));
+  outline: 2px solid var(--accent-faint);
+  outline-offset: 1px;
+}
+#rightbar .chat-input__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: 7px;
+}
+#rightbar .chat-input__hint {
+  margin-right: auto;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+#rightbar #btn-chat-send { min-width: 58px; }
+#rightbar #btn-chat-stop {
+  border-color: color-mix(in srgb, var(--broken) 42%, transparent);
+  background: transparent;
+  color: var(--broken);
+}
+#rightbar #btn-chat-stop:hover {
+  background: color-mix(in srgb, var(--broken) 10%, transparent);
+  border-color: var(--broken);
+  color: var(--broken);
+}
+
+/* ---------------- 窄面板（260–320px）微调 ---------------- */
+@container (max-width: 310px) {
+  #rightbar .chat-input__hint { display: none; }
+  #rightbar .chat-msg__bubble { max-width: 100%; }
+  #rightbar .backlink-item { padding-left: 10px; }
+  #rightbar .graph-toolbar__count { margin-left: 0; }
+}
+
+/* ---------------- 动效 ---------------- */
+@keyframes chat-caret {
+  0%, 45% { opacity: 1; }
+  55%, 100% { opacity: 0.15; }
+}
+@keyframes chat-typing-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@keyframes chat-busy-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #right-tabs button,
+  #rightbar .backlink-item,
+  #rightbar .backlink-item::before,
+  #rightbar .graph-node circle,
+  #rightbar .graph-hint,
+  #rightbar .sidebar__header .btn--mini,
+  #rightbar .graph-depth__btn { transition: none; }
+  #rightbar .chat-msg__bubble.is-streaming::after,
+  #rightbar .chat-msg__bubble.is-streaming.chat-markdown > p:last-child::after,
+  #rightbar .chat-msg__bubble.is-streaming.chat-markdown > ul:last-child > li:last-child::after,
+  #rightbar .chat-msg__bubble.is-streaming.chat-markdown > ol:last-child > li:last-child::after,
+  #rightbar .chat-msg__bubble.is-streaming.chat-markdown > blockquote:last-child::after,
+  #rightbar .chat-typing--native::before,
+  #rightbar .chat-busy--native .chat-busy__text { animation: none; }
+}
