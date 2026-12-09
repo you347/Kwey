@@ -16,6 +16,7 @@ import { emit } from './state.js';
 import { $, debounce, toast, basename, stripMd } from './utils.js';
 import { askText } from './dialog.js';
 import { registerCommand } from './palette.js';
+import { showContextMenu } from './contextmenu.js';
 
 export const COMMAND_ID = 'canvas.open';
 
@@ -28,7 +29,6 @@ const MIN_W = 120;
 const MIN_H = 60;
 const MAX_TEXT = 20000;
 const SIDES = ['n', 'e', 's', 'w'];
-const STYLE_ID = 'canvas-style';
 
 let initialized = false;
 let dom = null;
@@ -62,7 +62,7 @@ export function initCanvas() {
   initialized = true;
   registerCommand({
     id: COMMAND_ID,
-    title: '打开画布（Canvas）',
+    title: '打开画布（Canvas 白板）',
     run: () => { openCanvas().catch(reportError); },
   });
   // 文件树里的 .canvas 是 file 节点（单击不打开笔记）：双击直接进画布
@@ -152,20 +152,22 @@ export function renderCanvas() {
 /* ------------------------------------------------------------------ DOM */
 function ensureDom() {
   if (dom) return;
-  injectStyle();
 
   const overlay = document.createElement('div');
   overlay.id = 'overlay-canvas';
   overlay.className = 'overlay hidden';
   overlay.innerHTML = `
-    <div id="canvas-panel" class="overlay__panel"
-         style="width:min(1180px,94vw);height:min(80vh,860px);max-height:none;display:flex;flex-direction:column">
+    <div id="canvas-panel" class="overlay__panel">
       <div id="canvas-head">
-        <span style="font-weight:600">画布</span>
+        <span class="canvas-title">画布</span>
         <select id="canvas-select" title="切换画布"></select>
         <span id="canvas-status" class="settings-muted"></span>
-        <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
-          <span id="canvas-zoom" class="settings-muted"></span>
+        <span class="canvas-head__actions">
+          <span id="canvas-zoomctl" class="canvas-zoomctl" role="group" aria-label="缩放">
+            <button id="btn-canvas-zoom-out" class="canvas-zoomctl__btn" type="button" title="缩小 (-)" aria-label="缩小">−</button>
+            <span id="canvas-zoom" class="settings-muted" aria-live="polite"></span>
+            <button id="btn-canvas-zoom-in" class="canvas-zoomctl__btn" type="button" title="放大 (+)" aria-label="放大">＋</button>
+          </span>
           <button id="btn-canvas-add" class="btn btn--mini" type="button" title="在视图中央新建文本卡">文本卡</button>
           <button id="btn-canvas-new" class="btn btn--mini" type="button">新建</button>
           <button id="btn-canvas-fit" class="btn btn--mini" type="button" title="缩放到全部卡片可见">适应</button>
@@ -201,6 +203,8 @@ function ensureDom() {
   $('#btn-canvas-close', overlay).addEventListener('click', () => { closeCanvas().catch(reportError); });
   $('#btn-canvas-save', overlay).addEventListener('click', () => { saveNow().catch(reportError); });
   $('#btn-canvas-fit', overlay).addEventListener('click', fitView);
+  $('#btn-canvas-zoom-in', overlay).addEventListener('click', () => { zoomAtCenter(1.2); });
+  $('#btn-canvas-zoom-out', overlay).addEventListener('click', () => { zoomAtCenter(1 / 1.2); });
   $('#btn-canvas-new', overlay).addEventListener('click', () => { newCanvas().catch(reportError); });
   $('#btn-canvas-add', overlay).addEventListener('click', () => { addTextCardAtCenter(); });
   dom.select.addEventListener('change', () => {
@@ -210,60 +214,6 @@ function ensureDom() {
 
   bindViewport();
   bindKeyboard();
-}
-
-function injectStyle() {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = `
-#canvas-panel .overlay__hint { flex: none; }
-#canvas-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px;
-  border-bottom: 1px solid var(--border-faint); flex: none; }
-#canvas-head select { max-width: 220px; min-width: 0; min-height: 26px; padding: 2px 6px; font-size: var(--fs-xs); }
-#canvas-viewport { position: relative; flex: 1; overflow: hidden; background: var(--bg-panel);
-  cursor: grab; touch-action: none; user-select: none;
-  background-image: radial-gradient(var(--border-faint) 1px, transparent 1px);
-  background-size: 24px 24px; }
-#canvas-viewport.is-panning { cursor: grabbing; }
-#canvas-viewport:focus { outline: none; }
-#canvas-viewport.is-drop { outline: 2px dashed var(--accent); outline-offset: -6px; }
-#canvas-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
-#canvas-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible;
-  pointer-events: none; z-index: 0; }
-.cv-edge { stroke: var(--text-dim); stroke-width: 2; fill: none; }
-.cv-edge.is-temp { stroke: var(--accent); stroke-dasharray: 6 4; }
-.cv-node { position: absolute; box-sizing: border-box; border: 1px solid var(--border);
-  border-radius: var(--radius-md); background: var(--bg); color: var(--text);
-  font-size: var(--fs-sm); overflow: visible; cursor: move; user-select: none;
-  box-shadow: var(--shadow-soft); z-index: 2; }
-.cv-node.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-faint); }
-.cv-node.is-editing { cursor: text; user-select: text; border-color: var(--accent); }
-.cv-node__text { padding: 10px 12px; height: 100%; box-sizing: border-box; overflow: hidden;
-  border-radius: var(--radius-md); white-space: pre-wrap; word-break: break-word;
-  line-height: 1.5; outline: none; }
-.cv-node__file { padding: 10px 12px; height: 100%; box-sizing: border-box; overflow: hidden;
-  border-radius: var(--radius-md); display: flex; flex-direction: column; gap: 4px; }
-.cv-node__file-name { font-weight: 600; word-break: break-all; line-height: 1.4; }
-.cv-node__file-kind { font-size: var(--fs-xs); color: var(--text-dim); }
-.cv-handle { position: absolute; width: 10px; height: 10px; border-radius: 50%;
-  background: var(--accent); border: 1px solid var(--bg); opacity: 0;
-  transition: opacity 0.12s ease; z-index: 3; }
-.cv-node:hover .cv-handle, .cv-node.is-selected .cv-handle { opacity: 1; }
-.cv-handle--n { top: -5px; left: 50%; margin-left: -5px; cursor: crosshair; }
-.cv-handle--s { bottom: -5px; left: 50%; margin-left: -5px; cursor: crosshair; }
-.cv-handle--w { left: -5px; top: 50%; margin-top: -5px; cursor: crosshair; }
-.cv-handle--e { right: -5px; top: 50%; margin-top: -5px; cursor: crosshair; }
-.cv-resize { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px;
-  cursor: nwse-resize; opacity: 0; z-index: 4;
-  background: linear-gradient(135deg, transparent 50%, var(--text-dim) 50%); }
-.cv-node:hover .cv-resize, .cv-node.is-selected .cv-resize { opacity: 0.75; }
-.cv-marquee { position: absolute; border: 1px dashed var(--accent);
-  background: var(--accent-faint); pointer-events: none; z-index: 6; }
-.cv-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  padding: 24px; text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
-`;
-  document.head.appendChild(style);
 }
 
 /* ------------------------------------------------------------------ 列表 / 载入 / 新建 */
@@ -380,8 +330,24 @@ function buildNodeEl(node) {
   el.style.height = `${number(node.height)}px`;
 
   if (node.type === 'file') {
+    const image = isImageFile(node.file);
+    if (image) el.classList.add('cv-node--image');
     const box = document.createElement('div');
     box.className = 'cv-node__file';
+    if (image) {
+      const thumb = document.createElement('img');
+      thumb.className = 'cv-node__thumb';
+      thumb.loading = 'lazy';
+      thumb.decoding = 'async';
+      thumb.draggable = false;
+      thumb.alt = '';
+      thumb.src = thumbUrl(node.file);
+      thumb.addEventListener('error', () => {
+        thumb.remove();
+        el.classList.remove('cv-node--image');
+      }, { once: true });
+      box.appendChild(thumb);
+    }
     const name = document.createElement('div');
     name.className = 'cv-node__file-name';
     name.textContent = displayFileName(node.file);
@@ -390,7 +356,20 @@ function buildNodeEl(node) {
     kind.textContent = fileKind(node.file);
     box.appendChild(name);
     box.appendChild(kind);
+    const folder = dirname(node.file);
+    if (folder) {
+      const source = document.createElement('div');
+      source.className = 'cv-node__file-source';
+      source.textContent = folder;
+      source.title = node.file;
+      box.appendChild(source);
+    }
     el.appendChild(box);
+  } else if (node.type === 'group') {
+    const label = document.createElement('div');
+    label.className = 'cv-node__group-label';
+    label.textContent = node.label || node.text || '';
+    el.appendChild(label);
   } else {
     const text = document.createElement('div');
     text.className = 'cv-node__text';
@@ -412,7 +391,32 @@ function buildNodeEl(node) {
 
   el.addEventListener('pointerdown', onNodePointerDown);
   el.addEventListener('dblclick', onNodeDblClick);
+
+  // 键盘可达：Tab 进入卡片，Enter 编辑/打开，聚焦即选中
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  el.setAttribute('aria-label', nodeAriaLabel(node));
+  el.addEventListener('focus', () => {
+    if (!cv.selected.has(node.id)) {
+      cv.selected = new Set([node.id]);
+      refreshSelection();
+    }
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target && e.target.isContentEditable) return;   // 编辑态把按键留给正文
+    e.preventDefault();
+    if (node.type === 'text') beginEdit(node, el);
+    else if (node.type === 'file') openFileTarget(node.file);
+  });
   return el;
+}
+
+function nodeAriaLabel(node) {
+  if (node.type === 'file') return `笔记卡片：${displayFileName(node.file)}`;
+  if (node.type === 'group') return `分组：${node.label || node.text || '未命名'}`;
+  const text = String(node.text || '').replace(/\s+/g, ' ').trim();
+  return text ? `文本卡片：${text.slice(0, 60)}` : '空白文本卡片';
 }
 
 function updateNodeEl(node) {
@@ -430,6 +434,7 @@ function drawEdges() {
   if (!dom) return;
   dom.edgesSvg.replaceChildren();
   if (!cv.data) return;
+  ensureEdgeMarkers();
   for (const edge of cv.data.edges) {
     const from = getNode(edge.fromNode);
     const to = getNode(edge.toNode);
@@ -444,6 +449,7 @@ function drawEdges() {
     line.setAttribute('y1', a.y);
     line.setAttribute('x2', b.x);
     line.setAttribute('y2', b.y);
+    line.setAttribute('marker-end', 'url(#cv-arrow)');
     line.dataset.edgeId = edge.id;
     dom.edgesSvg.appendChild(line);
   }
@@ -458,16 +464,32 @@ function drawEdges() {
       line.setAttribute('y1', a.y);
       line.setAttribute('x2', cursor.x);
       line.setAttribute('y2', cursor.y);
+      line.setAttribute('marker-end', 'url(#cv-arrow-accent)');
       dom.edgesSvg.appendChild(line);
     }
   }
+}
+
+/** 箭头 marker 只建一次（视觉层），每次重绘后补回 defs。 */
+function ensureEdgeMarkers() {
+  if (!dom || dom.edgesSvg.querySelector('defs')) return;
+  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+  defs.innerHTML = `
+    <marker id="cv-arrow" class="cv-edge-marker" viewBox="0 0 10 10"
+            refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z"/>
+    </marker>
+    <marker id="cv-arrow-accent" class="cv-edge-marker cv-edge-marker--accent" viewBox="0 0 10 10"
+            refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z"/>
+    </marker>`;
+  dom.edgesSvg.appendChild(defs);
 }
 
 function refreshSelection() {
   for (const [id, el] of cv.els) {
     const selected = cv.selected.has(id);
     el.classList.toggle('is-selected', selected);
-    el.style.zIndex = selected ? '3' : '2';
   }
 }
 
@@ -475,6 +497,10 @@ function applyTransform() {
   if (!dom) return;
   dom.world.style.transform = `translate(${cv.tx}px, ${cv.ty}px) scale(${cv.scale})`;
   dom.zoom.textContent = `${Math.round(cv.scale * 100)}%`;
+  // 视觉：网格随缩放/平移而动，像真正的无限白板
+  dom.viewport.style.setProperty('--cv-tx', `${cv.tx}px`);
+  dom.viewport.style.setProperty('--cv-ty', `${cv.ty}px`);
+  dom.viewport.style.setProperty('--cv-scale', String(cv.scale));
 }
 
 function fitView() {
@@ -508,6 +534,21 @@ function fitView() {
   applyTransform();
 }
 
+/** 以视口中心为锚点缩放（工具栏 −/＋ 与键盘 +/- 共用）。 */
+function zoomAtCenter(factor) {
+  if (!dom || !cv.data) return;
+  const rect = dom.viewport.getBoundingClientRect();
+  const mx = rect.width / 2;
+  const my = rect.height / 2;
+  const next = clamp(cv.scale * factor, MIN_SCALE, MAX_SCALE);
+  if (next === cv.scale) return;
+  const k = next / cv.scale;
+  cv.tx = mx - (mx - cv.tx) * k;
+  cv.ty = my - (my - cv.ty) * k;
+  cv.scale = next;
+  applyTransform();
+}
+
 /* ------------------------------------------------------------------ 视口交互 */
 function bindViewport() {
   const viewport = dom.viewport;
@@ -524,6 +565,11 @@ function bindViewport() {
     if (!cv.data) return;
     const point = screenToWorld(e.clientX, e.clientY);
     addTextCard(point.x - DEFAULT_W / 2, point.y - 30);
+  });
+
+  viewport.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    openViewportMenu(e);
   });
 
   viewport.addEventListener('wheel', (e) => {
@@ -630,6 +676,50 @@ function startMarquee(e) {
   window.addEventListener('pointerup', up, { once: true });
 }
 
+/* ------------------------------------------------------------------ 右键菜单 */
+/** 右键：卡片上给出编辑/打开/删除；空白处给出新建/适应视图。 */
+function openViewportMenu(e) {
+  if (!cv.data) return;
+  const nodeEl = e.target.closest && e.target.closest('.cv-node');
+  if (nodeEl) {
+    const node = getNode(nodeEl.dataset.id);
+    if (!node) return;
+    if (!cv.selected.has(node.id)) {
+      cv.selected = new Set([node.id]);
+      refreshSelection();
+    }
+    const items = [];
+    if (node.type === 'text') {
+      items.push({ label: '编辑文字', hint: '双击', run: () => beginEdit(node, nodeEl) });
+    } else if (node.type === 'file') {
+      items.push({ label: '打开笔记', hint: '双击', run: () => openFileTarget(node.file) });
+    }
+    if (node.type !== 'group') {
+      items.push({
+        label: '置顶到最上层',
+        run: () => {
+          const at = cv.data.nodes.indexOf(node);
+          if (at >= 0) {
+            cv.data.nodes.splice(at, 1);
+            cv.data.nodes.push(node);
+            drawAll();
+            markDirty();
+          }
+        },
+      });
+    }
+    items.push({ sep: true });
+    items.push({ label: cv.selected.size > 1 ? `删除这 ${cv.selected.size} 张卡片` : '删除卡片', danger: true, run: deleteSelected });
+    showContextMenu(e.clientX, e.clientY, items);
+    return;
+  }
+  const point = screenToWorld(e.clientX, e.clientY);
+  showContextMenu(e.clientX, e.clientY, [
+    { label: '在此新建文本卡', run: () => addTextCard(point.x - DEFAULT_W / 2, point.y - 30) },
+    { label: '适应视图', hint: '全部卡片', run: fitView },
+  ]);
+}
+
 /* ------------------------------------------------------------------ 节点交互 */
 function onNodePointerDown(e) {
   const el = e.currentTarget;
@@ -684,6 +774,10 @@ function startDrag(node, e) {
     const item = getNode(id);
     if (item) origins.set(id, { x: item.x, y: item.y });
   }
+  for (const id of ids) {
+    const el = cv.els.get(id);
+    if (el) el.classList.add('is-dragging');
+  }
   let moved = false;
   const move = (ev) => {
     const dx = (ev.clientX - startX) / cv.scale;
@@ -700,6 +794,10 @@ function startDrag(node, e) {
   };
   const up = () => {
     window.removeEventListener('pointermove', move);
+    for (const id of ids) {
+      const el = cv.els.get(id);
+      if (el) el.classList.remove('is-dragging');
+    }
     if (moved) markDirty();
   };
   window.addEventListener('pointermove', move);
@@ -1014,6 +1112,21 @@ function bindKeyboard() {
       return;
     }
     if (typing) return;
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      zoomAtCenter(1.2);
+      return;
+    }
+    if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      zoomAtCenter(1 / 1.2);
+      return;
+    }
+    if (e.key === '0') {
+      e.preventDefault();
+      fitView();
+      return;
+    }
     if ((e.key === 'Delete' || e.key === 'Backspace') && cv.selected.size) {
       e.preventDefault();
       e.stopPropagation();
@@ -1123,6 +1236,13 @@ function displayFileName(file) {
   return /\.(md|markdown)$/i.test(name) ? stripMd(name) : (name || '未命名');
 }
 
+/** 文件所在目录（vault 相对），根目录返回空串。 */
+function dirname(file) {
+  const parts = String(file || '').split('/');
+  parts.pop();
+  return parts.join('/');
+}
+
 function fileKind(file) {
   const lower = String(file || '').toLowerCase();
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return '笔记';
@@ -1130,11 +1250,27 @@ function fileKind(file) {
   return '文件';
 }
 
+function isImageFile(file) {
+  return /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(String(file || ''));
+}
+
+/** 图片缩略图地址（与文件树共用服务端预览接口）。 */
+function thumbUrl(file) {
+  return '/api/preview/thumb?path=' + encodeURIComponent(String(file || ''));
+}
+
 function setStatus(label) {
   if (!dom) return;
   const nodes = cv.data && Array.isArray(cv.data.nodes) ? cv.data.nodes.length : 0;
   const edges = cv.data && Array.isArray(cv.data.edges) ? cv.data.edges.length : 0;
   dom.status.textContent = `${nodes} 卡 · ${edges} 线${label ? ` · ${label}` : ''}`;
+  dom.status.dataset.state = /失败/.test(label || '')
+    ? 'error'
+    : /未保存/.test(label || '')
+      ? 'dirty'
+      : /保存中|载入中/.test(label || '')
+        ? 'busy'
+        : 'ok';
 }
 
 function showEmpty(message) {

@@ -9,44 +9,89 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-4);
   padding: 34px 40px 18px;
-  background: var(--bg);
+  background:
+    radial-gradient(ellipse 70% 55% at 50% -12%, var(--ambient-a), transparent 62%),
+    radial-gradient(ellipse 62% 52% at 92% 112%, var(--ambient-b), transparent 66%),
+    var(--bg);
   color: var(--text);
-  animation: slides-fade 0.16s ease;
+  animation: slides-fade var(--dur-2) var(--ease-out);
 }
 @keyframes slides-fade { from { opacity: 0; } to { opacity: 1; } }
 
-/* 舞台：占满可用高度，内容超出时在页内滚动而非整层滚动 */
+/* 顶部阅读进度：由 JS 写入 --slides-progress */
+#slides-overlay::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--slides-progress, 0%);
+  height: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--gradient-accent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 55%, transparent);
+  transition: width var(--dur-3) var(--ease-out);
+  pointer-events: none;
+}
+#slides-overlay.hidden { display: none; }
+
+/* ---------------- 舞台：16:9 页面 ---------------- */
 #slides-overlay .slides__stage {
   flex: 1;
   min-height: 0;
   width: min(1120px, 100%);
   display: flex;
+  align-items: center;
   justify-content: center;
 }
 
 #slides-overlay .slide {
-  width: 100%;
-  height: 100%;
+  width: min(1120px, 100%, calc((100vh - 176px) * 1.7778));
+  aspect-ratio: 16 / 9;
   display: flex;
-  background: var(--bg-alt);
+  overflow: hidden;
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--bg-elevated) 94%, var(--bg-alt) 6%),
+      var(--bg-elevated));
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-  overflow: hidden;
+  box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 6%, transparent) inset;
+}
+
+/* 纸墨：宣纸页；石墨：干净纸；极光：玻璃页 */
+html[data-skin="ink"] #slides-overlay .slide {
+  background:
+    radial-gradient(ellipse 80% 70% at 8% -10%, var(--ambient-a), transparent 62%),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--bg-elevated) 92%, var(--bg-alt) 8%),
+      var(--bg-elevated));
+  box-shadow: var(--paper-shadow), 0 0 0 1px var(--border-faint) inset;
+}
+html[data-skin="slate"] #slides-overlay .slide {
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow), 0 0 0 1px var(--border-faint) inset;
+}
+html[data-skin="aurora"] #slides-overlay .slide {
+  background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+  border-color: var(--glass-border);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.08);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.08);
+  box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent) inset;
 }
 
 #slides-overlay .slide__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 56px 64px;
+  padding: clamp(30px, 5.4vh, 56px) clamp(38px, 5.6vw, 64px);
   font-size: calc(var(--font-editor) * 1.45);
-  line-height: 1.65;
+  line-height: 1.68;
   color: var(--text);
   /* 长单词/链接不撑破页面 */
   overflow-wrap: anywhere;
+  scrollbar-width: thin;
 }
 
 /* markdown-body 自带排版（editor.css）在此放大到演示字号：标题随父级 em 缩放 */
@@ -57,11 +102,130 @@
 #slides-overlay .slide__body img { max-height: 58vh; object-fit: contain; }
 #slides-overlay .slide__body table { font-size: 0.9em; }
 
+/* 代码块 / 行内码：演示字号下保持可读，长行可横向滚动而不撑破页面 */
+#slides-overlay .slide__body pre {
+  margin: 0.7em 0;
+  padding: 0.8em 1em;
+  background: var(--code-bg);
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 0.66em;
+  line-height: 1.62;
+  overflow-x: auto;
+  max-width: 100%;
+}
+#slides-overlay .slide__body pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+  border: none;
+  white-space: pre;
+}
+#slides-overlay .slide__body :not(pre) > code {
+  padding: 0.12em 0.42em;
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  border: 1px solid var(--border-faint);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+}
+#slides-overlay .slide__body blockquote {
+  margin: 0.7em 0;
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 3px solid color-mix(in srgb, var(--accent) 46%, transparent);
+  color: var(--text-secondary);
+}
+#slides-overlay .slide__body ul,
+#slides-overlay .slide__body ol { padding-left: 1.4em; }
+#slides-overlay .slide__body a { color: var(--accent); text-underline-offset: 0.18em; }
+#slides-overlay .slide__body hr {
+  border: none;
+  height: 1px;
+  margin: 1.1em 0;
+  background: var(--border-faint);
+}
+
+/* 演讲者备注（若后端/导出带 .slide__notes 时生效） */
+#slides-overlay .slide__notes {
+  flex: none;
+  align-self: stretch;
+  margin: 0;
+  padding: 10px 16px;
+  border-left: 1px solid var(--border-faint);
+  background: color-mix(in srgb, var(--bg-alt) 46%, transparent);
+  color: var(--text-secondary);
+  font-size: calc(var(--fs-sm) * 0.94);
+  line-height: 1.65;
+  overflow-y: auto;
+  width: 250px;
+}
+
+/* 标题页：只有 h1（可带一句副标题）时居中成大标题页 */
+#slides-overlay .slide__body:has(> h1:first-child):not(:has(> :nth-child(3))) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: clamp(40px, 7vh, 72px) clamp(40px, 6vw, 80px);
+}
+#slides-overlay .slide__body:has(> h1:first-child):not(:has(> :nth-child(3))) > h1 {
+  font-size: clamp(1.6em, 2.4em, 2.6em);
+  border-bottom: none;
+  padding-bottom: 0;
+  letter-spacing: -0.02em;
+}
+#slides-overlay .slide__body:has(> h1:first-child):not(:has(> :nth-child(3))) > h1::after {
+  content: "";
+  display: block;
+  width: 64px;
+  height: 3px;
+  margin: 0.55em auto 0;
+  border-radius: 2px;
+  background: var(--gradient-accent);
+}
+#slides-overlay .slide__body:has(> h1:first-child):not(:has(> :nth-child(3))) > p {
+  max-width: 40em;
+  color: var(--text-secondary);
+  font-size: 0.82em;
+}
+
+/* 图片页：图片居中承托 */
+#slides-overlay .slide__body:has(> p > img:only-child):not(:has(> :not(p))) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#slides-overlay .slide__body > p > img:only-child {
+  max-height: min(62vh, 100%);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-soft);
+}
+
+/* 翻页过渡（方向由 JS 标记，可被 reduced-motion 关闭） */
+@keyframes slide-enter-next {
+  from { opacity: 0; transform: translateX(22px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes slide-enter-prev {
+  from { opacity: 0; transform: translateX(-22px); }
+  to { opacity: 1; transform: none; }
+}
+#slides-overlay .slide.is-turning-next .slide__body {
+  animation: slide-enter-next var(--dur-3) var(--ease-out);
+}
+#slides-overlay .slide.is-turning-prev .slide__body {
+  animation: slide-enter-prev var(--dur-3) var(--ease-out);
+}
+
 /* 占位与降级：单页渲染失败时以纯文本呈现，不阻断演示 */
 #slides-overlay .slide__empty {
   color: var(--text-secondary);
   font-size: var(--fs-md);
   font-style: italic;
+  text-align: center;
+  padding: 2em 0;
 }
 #slides-overlay .slide__fallback {
   margin: 0;
@@ -69,7 +233,7 @@
   background: var(--code-bg);
   border: 1px solid var(--border-faint);
   border-radius: var(--radius-md);
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: var(--fs-sm);
   line-height: 1.6;
   white-space: pre-wrap;
@@ -82,33 +246,37 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-alt);
+  gap: var(--sp-2);
+  padding: 5px 7px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.06);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.06);
   box-shadow: var(--shadow-soft);
 }
 
 #slides-overlay .slides__btn {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--fs-md);
+  font-size: calc(var(--fs-md) + 2px);
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease,
+              border-color var(--dur-1) ease, transform var(--dur-1) var(--ease-out);
 }
 #slides-overlay .slides__btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--bg-hover) 78%, transparent);
   color: var(--text);
 }
+#slides-overlay .slides__btn:active:not(:disabled) { transform: scale(0.94); }
 #slides-overlay .slides__btn:focus-visible {
   outline: none;
   border-color: var(--accent);
@@ -116,25 +284,154 @@
 }
 /* 首末页禁用：真 disabled（不可点、不可聚焦），仅降低不透明度做提示 */
 #slides-overlay .slides__btn:disabled {
-  opacity: 0.35;
+  opacity: 0.3;
   cursor: default;
+}
+#slides-overlay .slides__btn--close {
+  margin-left: var(--sp-1);
+  border-left: 1px solid var(--border-faint);
+  border-radius: 0 999px 999px 0;
+  padding-left: 4px;
 }
 #slides-overlay .slides__btn--close:hover {
   color: var(--broken);
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--broken) 12%, transparent);
+}
+#slides-overlay .slides__btn--full { color: var(--text-secondary); }
+#slides-overlay .slides__btn--full svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#slides-overlay .slides__btn--full.is-on {
+  color: var(--accent);
+  background: var(--accent-faint);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* 全屏：舞台铺满，页边距略放大，上下留出工具条 */
+#slides-overlay:fullscreen {
+  padding: 22px clamp(22px, 3vw, 42px) 14px;
+  background:
+    radial-gradient(ellipse 76% 60% at 50% -14%, var(--ambient-a), transparent 64%),
+    radial-gradient(ellipse 66% 56% at 94% 114%, var(--ambient-b), transparent 68%),
+    var(--bg);
+}
+#slides-overlay:fullscreen .slides__stage { width: 100%; }
+#slides-overlay:fullscreen .slide {
+  width: min(100%, calc((100vh - 138px) * 1.7778));
+  max-height: calc(100vh - 138px);
 }
 
 #slides-overlay .slides__page {
-  min-width: 56px;
+  min-width: 72px;
+  padding: 0 var(--sp-2);
   text-align: center;
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
+  letter-spacing: 0.03em;
+  color: var(--text-dim);
   user-select: none;
 }
-#slides-overlay .slides__cur { color: var(--text); }
+#slides-overlay .slides__cur {
+  color: var(--text);
+  font-weight: 600;
+}
 
+/* ---------------- 打印 / 导出：按页断开，纸面风格 ---------------- */
+@media print {
+  @page { size: landscape; margin: 0; }
+
+  /* 演示进行中打印：只保留舞台，避免把应用外壳一起打进 PDF */
+  body.slides-open { background: Canvas; overflow: visible !important; }
+  body.slides-open > *:not(#slides-overlay) { display: none !important; }
+
+  #slides-overlay {
+    position: static;
+    display: block;
+    padding: 0;
+    gap: 0;
+    background: Canvas;
+    color: CanvasText;
+    animation: none;
+  }
+  #slides-overlay::before { display: none; }
+  #slides-overlay .slides__stage {
+    display: block;
+    width: 100%;
+  }
+  #slides-overlay .slide {
+    width: 100%;
+    max-width: none;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    break-after: page;
+    page-break-after: always;
+    background: Canvas;
+    color: CanvasText;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  #slides-overlay .slide:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  #slides-overlay .slide__body {
+    overflow: visible;
+    height: 100%;
+    box-sizing: border-box;
+    color: CanvasText;
+  }
+  #slides-overlay .slide__body h1,
+  #slides-overlay .slide__body h2,
+  #slides-overlay .slide__body h3 { color: CanvasText; }
+  #slides-overlay .slide__body pre,
+  #slides-overlay .slide__body blockquote,
+  #slides-overlay .slide__body table,
+  #slides-overlay .slide__body img { break-inside: avoid; page-break-inside: avoid; }
+  #slides-overlay .slide__fallback {
+    background: transparent;
+    border-color: color-mix(in srgb, CanvasText 24%, transparent);
+    color: CanvasText;
+  }
+  #slides-overlay .slides__bar { display: none; }
+  /* 全屏态也要服从打印分页 */
+  #slides-overlay:fullscreen .slide {
+    width: 100%;
+    max-height: none;
+    height: auto;
+  }
+  #slides-overlay .slide__notes { display: none; }
+}
+
+/* 矮窗口（1280×720）：压缩上下留白，正文仍然可读 */
+@media (max-height: 780px) {
+  #slides-overlay { padding: 18px 24px 10px; gap: var(--sp-2); }
+  #slides-overlay .slide__body {
+    padding: 24px clamp(28px, 4.4vw, 48px);
+    font-size: calc(var(--font-editor) * 1.28);
+  }
+  #slides-overlay:fullscreen { padding: 12px 18px 8px; }
+  #slides-overlay:fullscreen .slide {
+    width: min(100%, calc((100vh - 96px) * 1.7778));
+    max-height: calc(100vh - 96px);
+  }
+}
+
+/* ---------------- 动效降级 ---------------- */
 @media (prefers-reduced-motion: reduce) {
   #slides-overlay { animation: none; }
+  #slides-overlay::before { transition: none; }
   #slides-overlay .slides__btn { transition: none; }
+  #slides-overlay .slide.is-turning-next .slide__body,
+  #slides-overlay .slide.is-turning-prev .slide__body { animation: none; }
 }

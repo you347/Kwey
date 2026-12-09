@@ -12,9 +12,9 @@ import { emit } from './state.js';
 import { $, $all, escapeHtml, debounce, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { askConfirm } from './dialog.js';
+import { showContextMenu } from './contextmenu.js';
 
 export const COMMAND_ID = 'views.open';
-const STYLE_ID = 'bases-style';
 const LAST_SLUG = 'kwey.views.last';
 const PAGE = 200;
 
@@ -30,6 +30,7 @@ const bs = {
   prevFocus: null,
   dirty: false,
   loading: false,
+  hidden: new Set(),   // 本会话隐藏的列（只影响显示，不改视图定义）
 };
 
 let dom = null;
@@ -99,6 +100,7 @@ async function selectView(slug) {
   bs.def = item.definition;
   bs.offset = 0;
   bs.dirty = false;
+  bs.hidden.clear();
   localStorage.setItem(LAST_SLUG, slug);
   renderList();
   await loadSchema();
@@ -114,6 +116,12 @@ async function query(append = false) {
   if (!bs.def || bs.loading) return;
   bs.loading = true;
   if (!append) bs.offset = 0;
+  // 视觉：首次查询显示骨架屏；后续筛选只降低透明度，避免闪烁
+  if (!append && !bs.result) renderLoading();
+  if (dom) {
+    dom.content.classList.add('is-loading');
+    dom.content.setAttribute('aria-busy', 'true');
+  }
   try {
     const data = await api.post('/api/views/query', {
       slug: bs.slug,
@@ -133,19 +141,22 @@ async function query(append = false) {
     renderEmpty(`查询失败：${err.message || err}`);
   } finally {
     bs.loading = false;
+    if (dom) {
+      dom.content.classList.remove('is-loading');
+      dom.content.removeAttribute('aria-busy');
+    }
   }
 }
 
 /* ------------------------------------------------------------------ 渲染：外壳 */
 function ensureDom() {
   if (dom) return;
-  injectStyle();
 
   const overlay = document.createElement('div');
   overlay.id = 'overlay-bases';
   overlay.className = 'overlay hidden';
   overlay.innerHTML = `
-    <div id="bases-panel" class="overlay__panel" style="width:min(1280px,96vw);height:min(88vh,900px);max-height:none;display:flex;flex-direction:column;padding:0;overflow:hidden">
+    <div id="bases-panel" class="overlay__panel">
       <div id="bases-head">
         <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
         <span class="bases-title">视图</span>
@@ -175,8 +186,10 @@ function ensureDom() {
               <option value="list">列表</option>
             </select>
             <select id="bases-group" title="分组" aria-label="分组"></select>
+            <button id="btn-bases-fields" class="btn btn--mini" type="button" title="显示 / 隐藏字段">字段</button>
             <span id="bases-toolbar-meta" class="settings-muted"></span>
           </div>
+          <div id="bases-chips" class="bases-chips" role="group" aria-label="当前筛选"></div>
           <div id="bases-content" class="bases-content"></div>
           <div id="bases-foot" class="bases-foot"></div>
         </main>
@@ -197,6 +210,7 @@ function ensureDom() {
     mode: $('#bases-mode', overlay),
     group: $('#bases-group', overlay),
     toolbarMeta: $('#bases-toolbar-meta', overlay),
+    chips: $('#bases-chips', overlay),
     content: $('#bases-content', overlay),
     foot: $('#bases-foot', overlay),
     modal: $('#bases-modal', overlay),
@@ -212,11 +226,17 @@ function ensureDom() {
   $('#btn-bases-new2', overlay).addEventListener('click', openNewDialog);
   $('#btn-bases-ai', overlay).addEventListener('click', openAiDialog);
   $('#btn-bases-def', overlay).addEventListener('click', openDefinitionDialog);
+  $('#btn-bases-fields', overlay).addEventListener('click', (e) => {
+    showFieldsMenu(e.currentTarget);
+  });
 
   dom.mode.addEventListener('change', () => {
     if (!bs.def) return;
     bs.def.mode = dom.mode.value;
     persistDef().catch(reportError);
+    if (dom.toolbarMeta) {
+      dom.toolbarMeta.textContent = bs.def.mode === 'table' ? '单击表头排序' : '';
+    }
     renderContent();
   });
   dom.group.addEventListener('change', () => {
@@ -228,6 +248,7 @@ function ensureDom() {
   dom.search.addEventListener('input', debounce(() => {
     if (!bs.def) return;
     bs.def.search = dom.search.value.trim();
+    renderChips();
     query().catch(reportError);
   }, 260));
 
@@ -237,104 +258,6 @@ function ensureDom() {
     closeBases();
     e.stopPropagation();
   });
-}
-
-function injectStyle() {
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = `
-#bases-panel { background: var(--bg); color: var(--text); }
-#bases-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px;
-  border-bottom: 1px solid var(--border); flex: none; }
-#bases-head .bases-title { font-weight: 600; font-size: var(--fs-md); }
-.bases-head-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
-#bases-body { display: flex; flex: 1; min-height: 0; }
-#bases-side { width: 208px; flex: none; border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; background: var(--bg-panel); }
-.bases-side__head { padding: 10px 12px 6px; font-size: var(--fs-xs); color: var(--text-dim);
-  letter-spacing: .04em; }
-.bases-list { flex: 1; overflow: auto; padding: 0 6px 8px; }
-.bases-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--radius-sm);
-  cursor: pointer; font-size: var(--fs-sm); color: var(--text); }
-.bases-item:hover { background: var(--bg-hover, rgba(127,127,127,.08)); }
-.bases-item.is-active { background: var(--accent-faint); color: var(--text); font-weight: 600; }
-.bases-item__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bases-item__count { font-size: var(--fs-xs); color: var(--text-dim); }
-.bases-side__foot { padding: 8px; border-top: 1px solid var(--border-faint); }
-.bases-side__foot .btn { width: 100%; }
-#bases-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#bases-toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 12px;
-  border-bottom: 1px solid var(--border-faint); flex: none; }
-#bases-search { flex: 1; min-width: 120px; max-width: 340px; }
-#bases-toolbar select { max-width: 170px; }
-#bases-toolbar-meta { margin-left: auto; font-size: var(--fs-xs); }
-.bases-content { flex: 1; overflow: auto; min-height: 0; }
-.bases-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--border-faint);
-  font-size: var(--fs-xs); color: var(--text-dim); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.bases-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: var(--fs-sm); }
-.bases-table th, .bases-table td { border-bottom: 1px solid var(--border-faint);
-  border-right: 1px solid var(--border-faint); padding: 0; text-align: left; vertical-align: top; }
-.bases-table th { position: sticky; top: 0; z-index: 2; background: var(--bg-panel);
-  font-weight: 600; white-space: nowrap; cursor: pointer; user-select: none; }
-.bases-table th .bases-th { display: flex; gap: 6px; align-items: center; padding: 7px 10px; font-size: var(--fs-xs); }
-.bases-th__type { color: var(--text-dim); font-weight: 400; font-size: 10px; }
-.bases-th__sort { color: var(--accent); }
-.bases-table td .bases-cell { padding: 6px 10px; min-height: 30px; box-sizing: border-box;
-  cursor: text; white-space: pre-wrap; word-break: break-word; min-width: 60px; }
-.bases-table td.is-title .bases-cell { color: var(--accent); cursor: pointer; font-weight: 500; }
-.bases-table td.is-readonly .bases-cell { cursor: default; color: var(--text-dim); }
-.bases-cell.is-empty { color: var(--text-dim); opacity: .55; }
-.bases-cell--num { text-align: right; font-variant-numeric: tabular-nums; }
-.bases-cell--check { font-size: 15px; text-align: center; }
-.bases-cell--check.is-on { color: var(--accent); }
-.bases-tag { display: inline-block; padding: 0 6px; margin: 1px 3px 1px 0; border-radius: 999px;
-  background: var(--accent-faint); font-size: var(--fs-xs); color: var(--text); }
-.bases-cell-input { width: 100%; box-sizing: border-box; padding: 4px 6px; font-size: var(--fs-sm);
-  background: var(--bg); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius-sm); }
-.bases-group-head { position: sticky; left: 0; padding: 8px 12px; margin: 0; font-size: var(--fs-xs);
-  color: var(--text-dim); background: var(--bg-panel); border-bottom: 1px solid var(--border); }
-.bases-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px; padding: 12px; }
-.bases-card { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px;
-  background: var(--bg-panel); cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
-.bases-card:hover { border-color: var(--accent); }
-.bases-card__title { font-weight: 600; font-size: var(--fs-sm); }
-.bases-card__excerpt { font-size: var(--fs-xs); color: var(--text-dim); line-height: 1.5;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.bases-card__props { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: var(--fs-xs); color: var(--text-dim); }
-.bases-card__prop b { color: var(--text); font-weight: 500; }
-.bases-list__row { display: flex; gap: 8px; align-items: baseline; padding: 7px 12px;
-  border-bottom: 1px solid var(--border-faint); cursor: pointer; font-size: var(--fs-sm); }
-.bases-list__row:hover { background: var(--bg-hover, rgba(127,127,127,.06)); }
-.bases-list__meta { margin-left: auto; font-size: var(--fs-xs); color: var(--text-dim); white-space: nowrap; }
-.bases-empty { padding: 48px 24px; text-align: center; color: var(--text-dim); font-size: var(--fs-sm); }
-.bases-empty h3 { color: var(--text); font-size: var(--fs-md); margin: 0 0 8px; }
-.bases-empty p { margin: 0 auto 14px; max-width: 460px; line-height: 1.7; }
-.bases-empty__actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
-.bases-more { padding: 10px; text-align: center; }
-.bases-modal { position: absolute; inset: 0; background: rgba(0,0,0,.42); display: flex;
-  align-items: center; justify-content: center; z-index: 20; padding: 20px; }
-.bases-modal.hidden { display: none; }
-.bases-dialog { width: min(560px, 92vw); max-height: 82vh; overflow: auto; background: var(--bg);
-  border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-soft);
-  padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-.bases-dialog h3 { margin: 0; font-size: var(--fs-md); }
-.bases-dialog label { font-size: var(--fs-xs); color: var(--text-dim); display: block; margin-bottom: 3px; }
-.bases-dialog input[type=text], .bases-dialog textarea, .bases-dialog select {
-  width: 100%; box-sizing: border-box; }
-.bases-dialog textarea { min-height: 66px; resize: vertical; }
-.bases-dialog__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.bases-dialog__actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
-.bases-dialog__hint { font-size: var(--fs-xs); color: var(--text-dim); line-height: 1.6; }
-.bases-dialog__explain { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--accent-faint);
-  font-size: var(--fs-sm); line-height: 1.6; }
-.bases-preview { border: 1px solid var(--border-faint); border-radius: var(--radius-sm);
-  max-height: 180px; overflow: auto; font-size: var(--fs-xs); }
-.bases-preview__row { display: flex; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--border-faint); }
-.bases-preview__row span:last-child { margin-left: auto; color: var(--text-dim); white-space: nowrap; }
-`;
-  document.head.appendChild(style);
 }
 
 /* ------------------------------------------------------------------ 渲染：列表/头部 */
@@ -355,11 +278,12 @@ function renderList() {
 
 function renderHeadMeta() {
   if (!dom) return;
-  if (!bs.def) { dom.headMeta.textContent = ''; return; }
+  if (!bs.def) { dom.headMeta.textContent = ''; renderChips(); return; }
   const count = bs.result ? bs.result.total : '…';
   dom.headMeta.textContent = `${bs.def.name} · ${count} 篇`;
   dom.mode.value = bs.def.mode || 'table';
   renderGroupOptions();
+  renderChips();
 }
 
 function renderGroupOptions() {
@@ -373,6 +297,110 @@ function renderGroupOptions() {
   }
   dom.group.innerHTML = options.join('');
   dom.group.value = bs.def.group_by || '';
+}
+
+/* ------------------------------------------------------------------ 字段显示 / 列菜单 */
+/** 当前可见列（hide 只影响本会话显示，不改视图定义）。 */
+function visibleColumns(cols) {
+  const list = cols.filter((col) => !bs.hidden.has(col.key));
+  // 至少保留一列，避免整张表变空
+  return list.length ? list : cols.slice(0, 1);
+}
+
+function showFieldsMenu(anchor) {
+  if (!bs.result) return;
+  const cols = bs.result.columns || [];
+  const rect = anchor.getBoundingClientRect();
+  const items = cols.map((col) => {
+    const hidden = bs.hidden.has(col.key);
+    return {
+      label: `${hidden ? '○' : '●'} ${col.label || col.key}`,
+      hint: hidden ? '已隐藏' : '',
+      run: () => {
+        if (hidden) bs.hidden.delete(col.key);
+        else bs.hidden.add(col.key);
+        renderContent();
+      },
+    };
+  });
+  if (bs.hidden.size) {
+    items.push({ sep: true });
+    items.push({
+      label: '显示全部字段',
+      run: () => { bs.hidden.clear(); renderContent(); },
+    });
+  }
+  showContextMenu(rect.left, rect.bottom + 4, items);
+}
+
+function showColumnMenu(anchor, key) {
+  const rect = anchor.getBoundingClientRect();
+  const col = (bs.result.columns || []).find((c) => c.key === key) || { key };
+  const dir = ((bs.def.sort || []).find((s) => s.key === key) || {}).dir;
+  const items = [
+    { label: '升序排列', hint: dir === 'asc' ? '✓' : '', run: () => setSort(key, 'asc') },
+    { label: '降序排列', hint: dir === 'desc' ? '✓' : '', run: () => setSort(key, 'desc') },
+    { label: '清除排序', run: () => setSort(key, null) },
+  ];
+  if (key !== 'title') {
+    items.push({ sep: true });
+    items.push({
+      label: `隐藏「${col.label || key}」`,
+      run: () => { bs.hidden.add(key); renderContent(); },
+    });
+  }
+  showContextMenu(rect.right - 190, rect.bottom + 4, items);
+}
+
+function setSort(key, dir) {
+  if (!bs.def) return;
+  bs.def.sort = dir ? [{ key, dir }] : [];
+  persistDef().catch(reportError);
+  query().catch(reportError);
+}
+
+/* ------------------------------------------------------------------ 筛选条 */
+function colLabel(key) {
+  const col = ((bs.result && bs.result.columns) || []).find((c) => c.key === key);
+  return (col && (col.label || col.key)) || key;
+}
+
+function renderChips() {
+  if (!dom || !dom.chips) return;
+  if (!bs.def) { dom.chips.innerHTML = ''; return; }
+  const chips = [];
+  const search = (bs.def.search || '').trim();
+  if (search) {
+    chips.push(`<button class="bases-chip" type="button" data-chip="search" title="清除筛选">
+      <span class="bases-chip__k">筛选</span>${escapeHtml(search)}<span class="bases-chip__x">×</span></button>`);
+  }
+  const sort = (bs.def.sort || [])[0];
+  if (sort) {
+    chips.push(`<button class="bases-chip" type="button" data-chip="sort" title="清除排序">
+      <span class="bases-chip__k">排序</span>${escapeHtml(colLabel(sort.key))} ${sort.dir === 'desc' ? '↓' : '↑'}<span class="bases-chip__x">×</span></button>`);
+  }
+  if (bs.def.group_by) {
+    chips.push(`<button class="bases-chip" type="button" data-chip="group" title="取消分组">
+      <span class="bases-chip__k">分组</span>${escapeHtml(colLabel(bs.def.group_by))}<span class="bases-chip__x">×</span></button>`);
+  }
+  if ((bs.def.tags || []).length) {
+    chips.push(`<span class="bases-chip bases-chip--static"><span class="bases-chip__k">标签</span>${bs.def.tags.map((t) => `#${escapeHtml(t)}`).join(' ')}</span>`);
+  }
+  if (bs.def.folder) {
+    chips.push(`<span class="bases-chip bases-chip--static"><span class="bases-chip__k">目录</span>${escapeHtml(bs.def.folder)}</span>`);
+  }
+  dom.chips.innerHTML = chips.join('');
+  dom.chips.classList.toggle('is-empty', !chips.length);
+  dom.chips.style.display = chips.length ? '' : 'none';
+  for (const btn of $all('[data-chip]', dom.chips)) {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.chip;
+      if (!bs.def) return;
+      if (kind === 'search') { bs.def.search = ''; dom.search.value = ''; query().catch(reportError); }
+      else if (kind === 'sort') { bs.def.sort = []; persistDef().catch(reportError); query().catch(reportError); }
+      else if (kind === 'group') { bs.def.group_by = ''; dom.group.value = ''; persistDef().catch(reportError); query().catch(reportError); }
+    });
+  }
 }
 
 /* ------------------------------------------------------------------ 渲染：内容 */
@@ -390,16 +418,16 @@ function renderContent() {
   renderTable(result);
 }
 
-function renderEmpty(message, inline = false) {
-  const actions = inline ? '' : `
+function renderEmpty(message) {
+  const actions = message ? '' : `
     <div class="bases-empty__actions">
       <button class="btn btn--mini btn--primary" data-act="ai">用一句话建视图</button>
       <button class="btn btn--mini" data-act="new">手动新建</button>
       <button class="btn btn--mini" data-act="template">从模板开始</button>
     </div>`;
   dom.content.innerHTML = `<div class="bases-empty">
-    <h3>${inline ? escapeHtml(message) : '还没有视图'}</h3>
-    ${inline ? '' : `<p>视图把笔记的 frontmatter 变成表格/卡片：按标签、目录、属性筛选，直接在格子里改值。
+    <h3>${escapeHtml(message || '还没有视图')}</h3>
+    ${message ? '' : `<p>视图把笔记的 frontmatter 变成表格/卡片：按标签、目录、属性筛选，直接在格子里改值。
       也可以让 AI 听懂一句话——「这周要交的项目，按截止日期排」。</p>`}
     ${actions}
   </div>`;
@@ -413,17 +441,26 @@ function renderEmpty(message, inline = false) {
   }
 }
 
+function renderLoading() {
+  if (!dom) return;
+  dom.content.innerHTML = `<div class="bases-skeleton" aria-hidden="true">
+    ${'<span class="bases-skeleton__row"></span>'.repeat(6)}
+  </div>`;
+}
+
 function renderTable(result) {
-  const cols = result.columns || [];
+  const cols = visibleColumns(result.columns || []);
   const sortMap = new Map((bs.def.sort || []).map((s) => [s.key, s.dir]));
   const head = cols.map((col) => {
     const dir = sortMap.get(col.key);
     const mark = dir === 'asc' ? '↑' : dir === 'desc' ? '↓' : '';
-    return `<th data-key="${escapeHtml(col.key)}" title="单击排序：升序 → 降序 → 取消">
+    return `<th data-key="${escapeHtml(col.key)}" data-type="${escapeHtml(col.type || 'text')}" title="单击排序：升序 → 降序 → 取消">
       <div class="bases-th">
         <span>${escapeHtml(col.label || col.key)}</span>
         <span class="bases-th__type">${typeLabel(col.type)}</span>
         <span class="bases-th__sort">${mark}</span>
+        <button class="bases-th__menu" type="button" data-menu-key="${escapeHtml(col.key)}"
+                title="列菜单" aria-label="列菜单">⋯</button>
       </div></th>`;
   }).join('');
 
@@ -434,7 +471,8 @@ function renderTable(result) {
     const rows = group.rows.map((row) => {
       const cells = cols.map((col) => {
         const cls = col.key === 'title' ? 'is-title' : '';
-        return `<td class="${cls}" data-path="${escapeHtml(row.path)}" data-key="${escapeHtml(col.key)}">
+        return `<td class="${cls}" data-path="${escapeHtml(row.path)}" data-key="${escapeHtml(col.key)}"
+          data-type="${escapeHtml(col.type || 'text')}">
           ${cellHtml(row, col)}</td>`;
       }).join('');
       return `<tr>${cells}</tr>`;
@@ -447,6 +485,13 @@ function renderTable(result) {
 
   for (const th of $all('th[data-key]', dom.content)) {
     th.addEventListener('click', () => toggleSort(th.dataset.key));
+  }
+  for (const btn of $all('.bases-th__menu', dom.content)) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();          // 不触发表头排序
+      e.preventDefault();
+      showColumnMenu(btn, btn.dataset.menuKey);
+    });
   }
   for (const td of $all('td[data-path]', dom.content)) {
     td.addEventListener('click', (e) => onCellClick(td, e));
@@ -509,7 +554,7 @@ function cellHtml(row, col) {
 }
 
 function renderCards(result) {
-  const cols = (result.columns || []).filter((c) => c.key !== 'title');
+  const cols = visibleColumns((result.columns || []).filter((c) => c.key !== 'title'));
   const html = result.rows.map((row) => {
     const props = cols.slice(0, 5).map((col) => {
       const text = formatValue(row.values[col.key], col.type);
@@ -535,7 +580,7 @@ function renderCards(result) {
 }
 
 function renderListMode(result) {
-  const cols = (result.columns || []).filter((c) => c.key !== 'title').slice(0, 3);
+  const cols = visibleColumns((result.columns || []).filter((c) => c.key !== 'title')).slice(0, 3);
   const html = result.rows.map((row) => {
     const meta = cols.map((col) => formatValue(row.values[col.key], col.type)).filter(Boolean).join(' · ');
     return `<div class="bases-list__row" data-path="${escapeHtml(row.path)}">
@@ -563,7 +608,7 @@ function renderFoot() {
   if (bs.def && bs.def.folder) parts.push(`目录 <code>${escapeHtml(bs.def.folder)}</code>`);
   if (bs.def && (bs.def.tags || []).length) parts.push(`标签 ${bs.def.tags.map((t) => `#${escapeHtml(t)}`).join(' ')}`);
   dom.toolbarMeta.textContent = bs.def && bs.def.mode === 'table' ? '单击表头排序' : '';
-  dom.foot.innerHTML = parts.join(' <span style="opacity:.4">·</span> ');
+  dom.foot.innerHTML = parts.join(' <span class="bases-sep">·</span> ');
 }
 
 /* ------------------------------------------------------------------ 交互 */
@@ -646,14 +691,13 @@ function ensureDatalist(id, values) {
 
 async function commitCell(td, row, key, value) {
   const col = (bs.result.columns || []).find((c) => c.key === key) || { key, type: 'text' };
-  td.innerHTML = '<div class="bases-cell" style="opacity:.5">保存中…</div>';
+  td.innerHTML = '<div class="bases-cell bases-cell--saving">保存中…</div>';
   try {
     const res = await api.put('/api/views/cell', { path: row.path, key, value });
     row.values[key] = res.value;
     td.innerHTML = cellHtml(row, col);
-    td.style.transition = 'background .4s';
-    td.style.background = 'var(--accent-faint)';
-    setTimeout(() => { td.style.background = ''; }, 600);
+    td.classList.add('bases-cell--flash');
+    setTimeout(() => { td.classList.remove('bases-cell--flash'); }, 720);
     renderFoot();
   } catch (err) {
     td.innerHTML = cellHtml(row, col);
@@ -746,10 +790,10 @@ function openDefinitionDialog() {
     <h3>视图定义（JSON）</h3>
     <div class="bases-dialog__hint">这是落盘到 <code>${escapeHtml(bs.slug)}.base</code> 的内容，可直接改。
       支持 key/op/value 条件、sort、group_by、columns。</div>
-    <textarea id="bd-json" style="min-height:260px;font-family:var(--font-mono,monospace);font-size:var(--fs-xs)">${escapeHtml(json)}</textarea>
+    <textarea id="bd-json" class="bases-dialog__json">${escapeHtml(json)}</textarea>
     <div class="bases-dialog__actions">
       <button class="btn btn--mini btn--danger" id="bd-delete">删除视图</button>
-      <span style="flex:1"></span>
+      <span class="bases-dialog__spacer"></span>
       <button class="btn btn--mini" data-close>取消</button>
       <button class="btn btn--primary btn--mini" id="bd-save">保存</button>
     </div>
