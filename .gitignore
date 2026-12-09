@@ -40,3 +40,9 @@ desktop.ini
 # LeiBox 组件构建依赖（产物 static/js/leibox/*.js 已入库）
 tools/leibox/node_modules/
 tools/leibox/.entry/
+
+# 站点开发临时产物（截图脚本与原型稿不入库）
+site/.dev/
+site/.proto/
+site-v2/.dev/
+site-v3/.dev/
