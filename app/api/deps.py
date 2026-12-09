@@ -30,10 +30,12 @@ from app.paths import AppPaths
 from app.vault.links import LinkRewriter
 from app.vault.service import VaultService
 from app.vault.snapshots import SnapshotService
+from app.runtime_context import RUNTIME, VaultRuntimeContext
 from app.vault.watcher import VaultWatcher
 
 logger = logging.getLogger("kwey.deps")
 _lock = threading.RLock()
+_context: VaultRuntimeContext = VaultRuntimeContext()
 
 vault_service: Optional[VaultService] = None
 vault_config: Optional[AppSettings] = None
@@ -66,6 +68,35 @@ def get_runtime_mode() -> str:
     return _runtime_mode
 
 
+def get_context() -> VaultRuntimeContext:
+    """当前运行时上下文（只读快照；整体替换是原子的）。"""
+    return _context
+
+
+def install_context(ctx: VaultRuntimeContext) -> VaultRuntimeContext:
+    """原子替换上下文，并把字段一次写全到兼容层全局变量。
+
+    兼容层是为了让 ``deps.vault_service`` 这类既有引用继续可用；所有字段在
+    同一函数内赋值，避免切库时出现新旧实例混用的中间态。
+    """
+    global _context
+    global vault_service, vault_config, vault_eventbus, vault_db
+    global vault_indexer, vault_linkgraph, vault_watcher, vault_rewriter
+    global vault_snapshots
+    global vault_duty_store, vault_duty_reader, vault_duty_runtime
+    global vault_duty_supervisor
+
+    _context = ctx
+    vault_service, vault_config = ctx.service, ctx.config
+    vault_eventbus, vault_db = ctx.eventbus, ctx.db
+    vault_indexer, vault_linkgraph = ctx.indexer, ctx.linkgraph
+    vault_watcher, vault_rewriter = ctx.watcher, ctx.rewriter
+    vault_snapshots = ctx.snapshots
+    vault_duty_store, vault_duty_reader = ctx.duty_store, ctx.duty_reader
+    vault_duty_runtime, vault_duty_supervisor = ctx.duty_runtime, ctx.duty_supervisor
+    return ctx
+
+
 def init_services(root: Path, open_now: bool = True) -> VaultService:
     """为指定 vault 根目录构建整条服务链；若已有实例先重置。
 
@@ -73,12 +104,6 @@ def init_services(root: Path, open_now: bool = True) -> VaultService:
         root: vault 绝对路径。
         open_now: 是否立即执行全量扫描建索引（INDEX_READY）。
     """
-    global vault_service, vault_config, vault_eventbus, vault_db
-    global vault_indexer, vault_linkgraph, vault_watcher, vault_rewriter
-    global vault_snapshots
-    global vault_duty_store, vault_duty_reader, vault_duty_runtime
-    global vault_duty_supervisor
-
     with _lock:
         reset_services()
         root = Path(root).resolve()
@@ -109,15 +134,9 @@ def init_services(root: Path, open_now: bool = True) -> VaultService:
         if open_now:
             service.open_vault()
 
-        vault_config, vault_eventbus, vault_db = cfg, bus, db
-        vault_indexer, vault_linkgraph = indexer, graph
-        vault_service, vault_watcher, vault_rewriter = service, watcher, rewriter
-        vault_snapshots = snapshots
-
         # A0 值班装配：store / reader / runtime / supervisor（不启动线程，
         # 由 server lifespan 或 POST /api/vault/open 显式 start_duty）。
-        vault_duty_store = vault_duty_reader = vault_duty_runtime = None
-        vault_duty_supervisor = None
+        duty_store = duty_reader = duty_runtime = supervisor = None
         try:
             duty_store = DutyStore.for_vault(root)
             duty_reader = VaultDutyReader(service, db)
@@ -152,19 +171,23 @@ def init_services(root: Path, open_now: bool = True) -> VaultService:
                 mode=_runtime_mode,
                 provider_factory=lambda: AgentProvider(root),
             )
-            vault_duty_store = duty_store
-            vault_duty_reader = duty_reader
-            vault_duty_runtime = duty_runtime
-            vault_duty_supervisor = supervisor
         except Exception:  # noqa: BLE001 —— 值班是增强能力，不阻断 vault 打开
             logger.exception("值班服务装配失败，已降级为不可用")
-            if vault_duty_store is not None:
+            if duty_store is not None:
                 try:
-                    vault_duty_store.close()
+                    duty_store.close()
                 except Exception:  # noqa: BLE001
                     pass
-            vault_duty_store = vault_duty_reader = vault_duty_runtime = None
-            vault_duty_supervisor = None
+            duty_store = duty_reader = duty_runtime = supervisor = None
+
+        # 整组实例一次原子替换：不再出现「核心已换、值班仍是旧库」的中间态。
+        install_context(VaultRuntimeContext(
+            root=root, service=service, config=cfg, eventbus=bus, db=db,
+            indexer=indexer, linkgraph=graph, watcher=watcher, rewriter=rewriter,
+            snapshots=snapshots, duty_store=duty_store, duty_reader=duty_reader,
+            duty_runtime=duty_runtime, duty_supervisor=supervisor,
+            generation=_context.generation + 1,
+        ))
         return service
 
 
@@ -188,24 +211,12 @@ def reset_services() -> None:
                 vault_duty_store.close()
             except Exception:  # noqa: BLE001
                 pass
-        vault_duty_store = None
-        vault_duty_reader = None
-        vault_duty_runtime = None
-        vault_duty_supervisor = None
-
         if vault_watcher is not None:
             vault_watcher.stop()
         if vault_db is not None:
             vault_db.close()
-        vault_service = None
-        vault_config = None
-        vault_eventbus = None
-        vault_db = None
-        vault_indexer = None
-        vault_linkgraph = None
-        vault_watcher = None
-        vault_rewriter = None
-        vault_snapshots = None
+        # 整组清空同样走原子替换，generation 保留以便诊断切库次数。
+        install_context(VaultRuntimeContext(generation=_context.generation))
 
 
 def _require(name: str, value):

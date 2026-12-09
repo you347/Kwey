@@ -20,6 +20,7 @@ from app.api import deps
 from app.api.ws import hub
 from app.paths import PathError
 from app.runtime import resource_root
+from app.runtime_context import RUNTIME
 from app.telemetry import log_event
 
 logger = logging.getLogger("kwey.server")
@@ -155,6 +156,8 @@ def create_app(
 
     app = FastAPI(title="Kwey", version=__version__, lifespan=lifespan)
     app.state.lifecycle = "starting"
+    # Phase 3：运行时上下文代理（属性访问永远落到当前 context，不缓存旧 vault 实例）
+    app.state.runtime = RUNTIME
 
     # ---------------------------------------------------------- 统一响应包装
     @app.exception_handler(StarletteHTTPException)
