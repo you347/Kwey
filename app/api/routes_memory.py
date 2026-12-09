@@ -18,10 +18,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.api import deps
+from app.api.guard import require_token
 from app.memory.store import (
     DEFAULT_BUDGET,
     MAX_BUDGET,
@@ -105,14 +106,16 @@ def _validate_entries(items: List[Any]) -> None:
 
 
 @router.get("")
-async def get_memory() -> Dict[str, Any]:
+async def get_memory(request: Request) -> Dict[str, Any]:
     """三分区记忆全量（含配额比例、文件路径、按分数排序的条目）。"""
+    require_token(request, "read")
     return _ok(_store().snapshot())
 
 
 @router.post("/inject")
-async def inject_memory(req: InjectRequest) -> Dict[str, Any]:
+async def inject_memory(req: InjectRequest, request: Request) -> Dict[str, Any]:
     """按 50/30/20 配额拼装注入上下文（默认只读；touch=true 才记录使用）。"""
+    require_token(request, "read")
     if req.max_chars < MIN_BUDGET or req.max_chars > MAX_BUDGET:
         raise HTTPException(
             status_code=400,
@@ -130,11 +133,12 @@ async def inject_memory(req: InjectRequest) -> Dict[str, Any]:
 
 
 @router.post("/update")
-async def update_memory(req: UpdateRequest) -> Dict[str, Any]:
+async def update_memory(req: UpdateRequest, request: Request) -> Dict[str, Any]:
     """diff 确认落盘后的闭环更新：提取新记忆 → 去重合并 → 衰减过期条目。
 
     空 ``ops`` 也可调用，等价于「立即执行一次过期衰减」（手动触发入口）。
     """
+    require_token(request, "write")
     if len(req.ops) > MAX_PAYLOAD_ENTRIES:
         raise HTTPException(
             status_code=400, detail=f"单次更新 ops 过多（上限 {MAX_PAYLOAD_ENTRIES}）"
@@ -147,15 +151,17 @@ async def update_memory(req: UpdateRequest) -> Dict[str, Any]:
 
 
 @router.get("/{section}")
-async def get_memory_section(section: str) -> Dict[str, Any]:
+async def get_memory_section(section: str, request: Request) -> Dict[str, Any]:
     """单分区负载（面板切换分区时懒加载）。"""
+    require_token(request, "read")
     section = _section_or_404(section)
     return _ok(_store().section_payload(section))
 
 
 @router.put("/{section}")
-async def put_memory_section(section: str, req: SectionWriteRequest) -> Dict[str, Any]:
+async def put_memory_section(section: str, req: SectionWriteRequest, request: Request) -> Dict[str, Any]:
     """整分区保存：逐条规范化 → 去重合并 → 原子写回 Markdown。"""
+    require_token(request, "write")
     section = _section_or_404(section)
     if len(req.entries) > MAX_PAYLOAD_ENTRIES:
         raise HTTPException(

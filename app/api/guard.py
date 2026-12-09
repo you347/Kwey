@@ -11,8 +11,6 @@ Agent Link 全部端点的鉴权收口到本模块：
   由接线方 try/except 后发错误帧并 close（集成卡补丁见 A4 报告）。
 
 错误统一 ``fastapi.HTTPException``，由 server.py 异常处理器包装为 ``{code,data,message}``。
-``routes_agent.py`` 内的 ``_auth`` 为既有等价实现（行为一致），集成卡可择机替换为
-``guard.require_token``——本卡按任务边界不改该文件。
 """
 
 from __future__ import annotations

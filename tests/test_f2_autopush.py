@@ -85,11 +85,14 @@ def svc(repo_root: Path):
 
 
 @pytest.fixture
-def ap_client(services):
+def ap_client(services, vault_dir):
     """自挂 router 的 TestClient：server.py 注册由接线人完成（卡片独占约束）。"""
+    from app.agent.auth import TokenStore
+
     app = create_app()
     app.include_router(routes_autopush.router)
-    with TestClient(app) as c:
+    token = TokenStore(vault_dir).issue("admin", "test")["token"]
+    with TestClient(app, headers={"X-Kwey-Token": token}) as c:
         yield c
 
 

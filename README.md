@@ -50,7 +50,7 @@
 | M2-4 | **git 快照时间线 / 回滚** | `/api/history/status|log|show|rollback`；写路径自动 commit（默认关闭，设置页开启）；回滚前自动提交留存当前版本，回放后重索引并广播 |
 
 - 设置页「Agent Link」可生成/撤销 token、配置 Provider、开关 git 快照、复制 MCP 启动命令。
-- `organize` 预览/应用为本地 UI 端点（无需 token），REST 读写端点一律需 token；所有笔记写操作仍统一走 `VaultService`。
+- AI / 编译 / RAG / 记忆 / 剪藏 / 收件箱 / 导入 / 自动推送 / 主题 / Agent 读写端点统一经 `guard.require_token` 分级鉴权；所有笔记写操作仍统一走 `VaultService`。
 
 ### Wave A（Agent 治理与知识编译，本轮新增）
 

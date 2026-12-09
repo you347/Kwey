@@ -78,12 +78,14 @@ def ws_services(ws_vault: Path):
 
 
 @pytest.fixture
-def ws_client(ws_services):
+def ws_client(ws_services, ws_vault):
     from fastapi.testclient import TestClient
 
+    from app.agent.auth import TokenStore
     from app.server import create_app
 
-    with TestClient(create_app()) as client:
+    token = TokenStore(ws_vault).issue("admin", "test")["token"]
+    with TestClient(create_app(), headers={"X-Kwey-Token": token}) as client:
         yield client
 
 

@@ -29,6 +29,7 @@ from app.agent.auth import ROLE_LEVEL, TokenStore
 from app.agent import registry
 from app.agent.registry import ContractError
 from app.api import deps
+from app.api.guard import require_token
 from app.events import VaultEvent
 from app.paths import normalize_rel
 
@@ -92,22 +93,6 @@ def _store() -> TokenStore:
     return TokenStore(_vault_root())
 
 
-def _extract_token(request: Request) -> str:
-    """优先级：X-Kwey-Token > Authorization: Bearer <token>。"""
-    token = (request.headers.get("X-Kwey-Token") or "").strip()
-    if token:
-        return token
-    auth = (request.headers.get("Authorization") or "").strip()
-    if auth[:7].lower() == "bearer ":
-        return auth[7:].strip()
-    return ""
-
-
-def _auth(request: Request, required_role: str) -> Dict[str, Any]:
-    """按端点所需等级校验，返回命中的 token 记录（含 role）。"""
-    return _store().verify(_extract_token(request), required_role)
-
-
 def _invoke(
     name: str, arguments: Dict[str, Any], actor: Optional[Dict[str, Any]] = None
 ) -> Any:
@@ -124,7 +109,7 @@ def _invoke(
 # ---------------------------------------------------------------- read 端点
 @router.get("/health")
 async def agent_health(request: Request):
-    record = _auth(request, "read")
+    record = require_token(request, "read")
     vault = deps.require_vault()
     info = vault.info()
     return _ok({
@@ -142,7 +127,7 @@ async def agent_search(
     mode: str = Query(default="fts", description="fts（默认 BM25）；hybrid = FTS+向量+链接图 RRF 融合，向量不可用时降级纯 FTS"),
     as_of: Optional[str] = Query(default=None, description="按该时点评估有效期；缺省为当前"),
 ):
-    _auth(request, "read")
+    require_token(request, "read")
     started = time.perf_counter()
     args: Dict[str, Any] = {"query": q, "limit": limit, "mode": mode}
     if as_of is not None:
@@ -163,7 +148,7 @@ async def agent_get_note(
     path: str = Query(..., description="vault 相对正斜杠路径"),
     as_of: Optional[str] = Query(default=None, description="按该时点评估有效期；缺省为当前"),
 ):
-    _auth(request, "read")
+    require_token(request, "read")
     args: Dict[str, Any] = {"path": path}
     if as_of is not None:
         args["as_of"] = as_of
@@ -173,7 +158,7 @@ async def agent_get_note(
 # ---------------------------------------------------------------- write 端点
 @router.post("/note")
 async def agent_create_note(request: Request, body: NoteCreateBody):
-    rec = _auth(request, "write")
+    rec = require_token(request, "write")
     meta = _invoke("kwey.create", {
         "path": body.path, "content": body.content, "frontmatter": body.frontmatter,
     }, actor=rec)
@@ -182,7 +167,7 @@ async def agent_create_note(request: Request, body: NoteCreateBody):
 
 @router.put("/note")
 async def agent_update_note(request: Request, body: NoteWriteBody):
-    rec = _auth(request, "write")
+    rec = require_token(request, "write")
     result = _invoke("kwey.write", {
         "path": body.path,
         "content": body.content,
@@ -197,7 +182,7 @@ async def agent_delete_note(
     request: Request,
     path: str = Query(..., description="vault 相对正斜杠路径"),
 ):
-    rec = _auth(request, "write")
+    rec = require_token(request, "write")
     data = _invoke("kwey.delete", {"path": path}, actor=rec)
     return _ok(data)
 
@@ -205,7 +190,7 @@ async def agent_delete_note(
 @router.post("/link")
 async def agent_add_link(request: Request, body: LinkBody):
     """在源笔记正文末尾追加 ``[[to]]``，语义经 registry（kwey.link）。"""
-    rec = _auth(request, "write")
+    rec = require_token(request, "write")
     target = normalize_rel(body.to)  # 统一正斜杠
     data = _invoke("kwey.link", {"from": body.from_, "to": target}, actor=rec)
     # linked_to 为 M2 旧响应键，保留兼容；link 为契约 canonical 键
@@ -215,7 +200,7 @@ async def agent_add_link(request: Request, body: LinkBody):
 @router.post("/tags")
 async def agent_edit_tags(request: Request, body: TagsBody):
     """改 frontmatter.tags（add / remove），语义经 registry（kwey.tags）。"""
-    rec = _auth(request, "write")
+    rec = require_token(request, "write")
     data = _invoke(
         "kwey.tags",
         {"path": body.path, "add": body.add, "remove": body.remove},
@@ -228,7 +213,7 @@ async def agent_edit_tags(request: Request, body: TagsBody):
 @router.get("/contract")
 async def agent_contract(request: Request):
     """契约快照：version + 全量工具元数据（read 级即可读，工具清单非机密）。"""
-    _auth(request, "read")
+    require_token(request, "read")
     return _ok(registry.contract())
 
 
@@ -239,7 +224,7 @@ async def agent_tool(request: Request, body: ToolCallBody):
     先验 read 级 token（未知工具对无 token 者不暴露），再按工具所需等级二次校验；
     写工具成功后按 journal_action 留痕（W2 收口进 registry.invoke + actor）。
     """
-    rec = _auth(request, "read")
+    rec = require_token(request, "read")
     try:
         tool = registry.get_tool(body.name)  # 未知工具 → 404
         if ROLE_LEVEL[rec["role"]] < ROLE_LEVEL[tool["permission"]]:
@@ -261,7 +246,7 @@ async def agent_graph(
     depth: int = Query(default=1, ge=1, le=3, description="双向扩展跳数 1..3"),
 ):
     """以 path 为中心、双向（入链 + 出链）扩展 depth 跳邻域，返回 {nodes, edges}。"""
-    _auth(request, "read")
+    require_token(request, "read")
     linkgraph = deps.require_linkgraph()
     db = deps.require_db()
     center = normalize_rel(path)
@@ -305,7 +290,7 @@ async def agent_audit(
     limit: int = Query(default=50, ge=1, le=500),
 ):
     """写入归因：谁在什么时候改了哪个笔记（外部 agent 的 token name 即可定位）。"""
-    _auth(request, "read")
+    require_token(request, "read")
     arguments: Dict[str, Any] = {"limit": limit}
     if actor:
         arguments["actor"] = actor
@@ -364,7 +349,7 @@ async def sse_event_stream() -> AsyncGenerator[str, None]:
 @router.get("/events")
 async def agent_events(request: Request):
     """SSE 事件流。鉴权在响应开始前完成，失败返回普通 JSON 错误而非流。"""
-    _auth(request, "read")
+    require_token(request, "read")
     return StreamingResponse(
         sse_event_stream(),
         media_type="text/event-stream",
@@ -380,7 +365,7 @@ async def agent_events(request: Request):
 @router.post("/tokens")
 async def agent_manage_tokens(request: Request, body: TokenBody):
     """admin 专用：issue / revoke / list。"""
-    _auth(request, "admin")
+    require_token(request, "admin")
     store = _store()
     if body.action == "issue":
         role = body.role or "read"

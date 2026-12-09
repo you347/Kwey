@@ -37,11 +37,14 @@ def store(vault_dir: Path) -> MemoryStore:
 
 
 @pytest.fixture
-def mem_client(services) -> TestClient:
+def mem_client(services, vault_dir: Path) -> TestClient:
     """只挂记忆路由的应用（services 保证 deps 里有 vault）。"""
+    from app.agent.auth import TokenStore
+
     app = FastAPI()
     app.include_router(memory_router)
-    with TestClient(app) as client:
+    token = TokenStore(vault_dir).issue("admin", "test")["token"]
+    with TestClient(app, headers={"X-Kwey-Token": token}) as client:
         yield client
 
 

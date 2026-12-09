@@ -18,6 +18,7 @@ import re
 from html import escape
 from typing import Callable, Optional
 
+import bleach
 from markdown_it import MarkdownIt
 
 from app.parser.tags import extract_inline_tags
@@ -131,6 +132,85 @@ def _postprocess_images(html: str) -> str:
     return _IMG_SRC_RE.sub(_sub, html)
 
 
+# ---------------------------------------------------------------- Markdown 输出白名单消毒
+# _MD 必须开 html=True 以透传 _preprocess 注入的 wikilink/embed/tag；
+# 出口统一过 bleach 白名单，阻断笔记正文内夹带的 <script>/on*/javascript:/style 注入。
+_MD_ALLOWED_TAGS = {
+    "a", "b", "blockquote", "br", "caption", "code", "col", "colgroup",
+    "dd", "del", "details", "div", "dl", "dt", "em", "figcaption", "figure",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "kbd", "li",
+    "mark", "ol", "p", "pre", "s", "small", "span", "strong", "sub",
+    "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr",
+    "u", "ul",
+}
+_MD_ALLOWED_ATTRS = {
+    "a": {"href", "title", "class", "target", "rel", "data-target", "data-raw", "data-exists"},
+    "span": {"class", "data-tag", "data-target", "data-raw", "data-exists"},
+    "img": {"src", "alt", "title", "width", "height", "class"},
+    "code": {"class"},
+    "pre": {"class"},
+    "div": {"class"},
+    "td": {"colspan", "rowspan", "align"},
+    "th": {"colspan", "rowspan", "align"},
+    "table": {"border"},
+    "details": {"open"},
+}
+_SAFE_CLASS_RE = re.compile(r"^[A-Za-z0-9_\s-]+$")
+_TABLE_ALIGN_RE = re.compile(
+    r"<(td|th)\s+style=\"text-align:\s*(left|right|center)\s*;?\">",
+    re.IGNORECASE,
+)
+_SCHEME_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*):")
+_SAFE_DATA_IMG_RE = re.compile(
+    r"^data:image/(png|jpe?g|gif|webp|bmp|ico|avif);",
+    re.IGNORECASE,
+)
+
+
+def _md_attr_ok(tag: str, name: str, value: str) -> bool:
+    if name not in _MD_ALLOWED_ATTRS.get(tag, set()):
+        return False
+    if name == "class":
+        return bool(_SAFE_CLASS_RE.match(value or ""))
+    if name == "href":
+        cleaned = re.sub(r"[\x00-\x20]+", "", value or "")
+        if cleaned.startswith(("#", "/")):
+            return True
+        m = _SCHEME_RE.match(cleaned)
+        return (not m) or (m.group(1).lower() in {"http", "https", "mailto", "tel"})
+    if name == "src":
+        cleaned = re.sub(r"[\x00-\x20]+", "", value or "")
+        if cleaned.startswith("/"):
+            return True
+        if cleaned.lower().startswith("data:"):
+            return bool(_SAFE_DATA_IMG_RE.match(cleaned))
+        m = _SCHEME_RE.match(cleaned)
+        return (not m) or (m.group(1).lower() in {"http", "https"})
+    if name == "target":
+        return value in {"_blank", "_self"}
+    if name == "align":
+        return value.lower() in {"left", "right", "center"}
+    if name in {"width", "height", "colspan", "rowspan", "border", "data-exists"}:
+        return value.isdigit()
+    if name == "open":
+        return value in {"", "open", "true"}
+    return True
+
+
+def _sanitize_markdown_html(html: str) -> str:
+    """保留 Kwey 语义标记与表格对齐，剔除任意脚本/事件属性/危险协议。"""
+    # markdown-it 表格对齐会生成 style="text-align:..."；转为 align 属性后由 bleach 剔除其余 style。
+    normalized = _TABLE_ALIGN_RE.sub(lambda m: f'<{m.group(1)} align="{m.group(2).lower()}">', html)
+    return bleach.clean(
+        normalized,
+        tags=_MD_ALLOWED_TAGS,
+        attributes=_md_attr_ok,
+        protocols=["http", "https", "mailto", "tel", "data"],
+        strip=True,
+        strip_comments=True,
+    )
+
+
 def render_markdown(
     body: str,
     resolve: Optional[_RESOLVER] = None,
@@ -152,7 +232,7 @@ def render_markdown(
         pass
     html = _MD.render(processed)
     html = _postprocess_images(html)
-    return html
+    return _sanitize_markdown_html(html)
 
 
 # ---------------------------------------------------------------- 聊天回复渲染

@@ -144,3 +144,26 @@ class TestRenderer:
     def test_markdown_basics(self):
         html = render_markdown("# 标题\n\n**粗体**")
         assert "<h1>" in html and "<strong>粗体</strong>" in html
+
+    def test_xss_html_sanitized(self):
+        md = (
+            '<script>alert(1)</script>\n'
+            '<iframe src="https://evil.test"></iframe>\n'
+            '<img src="attachments/pic.png" onerror="alert(1)">\n'
+            '<img src="data:image/svg+xml;base64,PHN2Zz4=">\n'
+            '<a href="javascript:alert(1)">bad1</a>\n'
+            '<a href="java\tscript:alert(1)">bad2</a>\n'
+            '<p style="background:url(javascript:alert(1))">txt</p>\n\n'
+            '| L | R |\n| :--- | ---: |\n| 1 | 2 |\n\n'
+            '保留 [[目标|别名]] 与 #tag/sub。'
+        )
+        html = render_markdown(md, resolve=lambda t, s=None: "目标.md")
+        assert "<script" not in html
+        assert "<iframe" not in html
+        assert "onerror" not in html
+        assert "javascript:" not in html
+        assert "data:image/svg" not in html
+        assert 'src="/file/attachments/pic.png"' in html
+        assert 'align="left"' in html and 'align="right"' in html
+        assert 'class="kwey-wikilink"' in html
+        assert 'data-tag="tag/sub"' in html

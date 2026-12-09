@@ -8,10 +8,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api import deps
+from app.api.guard import require_token
 from app.vault.importer import VaultImporter
 
 router = APIRouter(prefix="/api/import", tags=["import"])
@@ -30,7 +31,8 @@ class ApplyRequest(BaseModel):
 
 
 @router.post("/scan")
-def import_scan(req: ScanRequest):
+def import_scan(req: ScanRequest, request: Request):
+    require_token(request, "read")
     vault = deps.require_vault()
     try:
         data = VaultImporter(vault).scan(
@@ -44,7 +46,8 @@ def import_scan(req: ScanRequest):
 
 
 @router.post("/apply")
-def import_apply(req: ApplyRequest):
+def import_apply(req: ApplyRequest, request: Request):
+    require_token(request, "write")
     vault = deps.require_vault()
     try:
         data = VaultImporter(vault).apply(

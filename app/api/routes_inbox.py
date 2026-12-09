@@ -14,11 +14,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.agent.provider import AgentProvider, ProviderError, chat_json
 from app.api import deps
+from app.api.guard import require_token
 from app.paths import normalize_rel
 from app.vault.provenance import LOCAL_UI_ACTOR, ActorContext
 
@@ -57,7 +58,8 @@ class CaptureRequest(BaseModel):
 
 
 @router.post("/capture")
-async def capture(req: CaptureRequest):
+async def capture(req: CaptureRequest, request: Request):
+    require_token(request, "write")
     vault = deps.require_vault()
     text = (req.text or "").strip()
     if not text:
@@ -86,7 +88,8 @@ async def capture(req: CaptureRequest):
 
 # --------------------------------------------------------------------- 收件箱
 @router.get("/inbox")
-async def list_inbox():
+async def list_inbox(request: Request):
+    require_token(request, "read")
     vault = deps.require_vault()
     db = deps.require_db()
     folder = _inbox_dir()
@@ -153,7 +156,8 @@ def _top_tags(limit: int = 30) -> List[str]:
 
 
 @router.post("/inbox/suggest")
-async def suggest(req: SuggestRequest):
+async def suggest(req: SuggestRequest, request: Request):
+    require_token(request, "write")
     vault = deps.require_vault()
     db = deps.require_db()
     folder = _inbox_dir()
@@ -266,7 +270,8 @@ class ApplyRequest(BaseModel):
 
 
 @router.post("/inbox/apply")
-async def apply(req: ApplyRequest):
+async def apply(req: ApplyRequest, request: Request):
+    require_token(request, "write")
     vault = deps.require_vault()
     # AI 建议 + 人工点「应用」：保留 Agent 派生身份，不洗成纯 human。
     apply_actor = ActorContext(kind="agent", name="kwey-inbox", origin="local-ui-apply")
@@ -276,7 +281,7 @@ async def apply(req: ApplyRequest):
     for item in (req.items or [])[:MAX_SUGGEST]:
         try:
             current = item.path
-            if not (Path(vault.paths.root) / current.replace("/", "\\")).is_file():
+            if not vault.paths.to_abs(current).is_file():
                 raise ValueError("笔记已不存在")
 
             # 1) 标签写回（路径未变，最安全）

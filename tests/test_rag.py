@@ -16,14 +16,16 @@ def _body(resp):
 
 
 @pytest.fixture
-def client(services):
+def client(services, vault_dir):
     """本卡专用 client：在标准 app 上临时挂载 rag router（router 注册属集成卡职责）。"""
     from fastapi.testclient import TestClient
+    from app.agent.auth import TokenStore
     from app.server import create_app
 
     app = create_app()
     app.include_router(routes_rag.router)
-    with TestClient(app) as c:
+    token = TokenStore(vault_dir).issue("admin", "test")["token"]
+    with TestClient(app, headers={"X-Kwey-Token": token}) as c:
         yield c
 
 

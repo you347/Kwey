@@ -6,7 +6,18 @@ from pathlib import Path
 
 import pytest
 
+from app.agent.auth import TokenStore
+from app.server import create_app
 from app.vault.importer import VaultImporter
+
+
+@pytest.fixture
+def client(services, vault_dir):
+    from fastapi.testclient import TestClient
+
+    token = TokenStore(vault_dir).issue("admin", "test")["token"]
+    with TestClient(create_app(), headers={"X-Kwey-Token": token}) as c:
+        yield c
 
 
 def make_source(tmp_path: Path) -> Path:

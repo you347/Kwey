@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Any, Dict
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api import deps
+from app.api.guard import require_token
 from app.runtime import resource_root
 
 router = APIRouter(prefix="/api/theme", tags=["theme"])
@@ -40,7 +41,10 @@ _FORBIDDEN_RE = re.compile(
     r"@import\b"
     r"|url\s*\(\s*['\"]?\s*https?://"
     r"|url\s*\(\s*['\"]?\s*//"
+    r"|url\s*\(\s*['\"]?\s*data\s*:(?!image/(?:png|jpe?g|gif|webp)\b)"
     r"|expression\s*\("
+    r"|behavior\s*:"
+    r"|-moz-binding\s*:"
     r"|javascript\s*:",
     re.IGNORECASE,
 )
@@ -231,14 +235,16 @@ def _validate_css(css: str) -> None:
 
 
 @router.get("/custom")
-async def get_custom_theme():
+async def get_custom_theme(request: Request):
     """读取当前自定义 CSS 与启用状态（只读）。"""
+    require_token(request, "read")
     return {"code": 0, "data": _state(_read_css(_css_path())), "message": "ok"}
 
 
 @router.put("/custom")
-async def put_custom_theme(req: CustomThemeRequest):
+async def put_custom_theme(req: CustomThemeRequest, request: Request):
     """过滤后原子写 CSS，并持久化 enabled 开关。"""
+    require_token(request, "write")
     _validate_css(req.css)
     path = _css_path()
     _atomic_write(path, req.css)
@@ -248,8 +254,9 @@ async def put_custom_theme(req: CustomThemeRequest):
 
 
 @router.delete("/custom")
-async def delete_custom_theme():
+async def delete_custom_theme(request: Request):
     """删除 CSS 文件并关闭自定义主题（文件不存在也返回成功）。"""
+    require_token(request, "write")
     path = _css_path()
     path.unlink(missing_ok=True)
     config = deps.require_config()
@@ -258,10 +265,11 @@ async def delete_custom_theme():
 
 
 @router.post("/generate")
-async def generate_theme(req: ThemeGenerateRequest):
+async def generate_theme(req: ThemeGenerateRequest, request: Request):
     """用已配置的 Provider 按自然语言需求生成 CSS（只返回，不落盘）。"""
     from app.agent.provider import AgentProvider, ProviderError
 
+    require_token(request, "write")
     want = (req.request or "").strip()
     if not want:
         raise _bad("请描述想要的样式，例如『把强调色改成暖橙色，圆角大一点』")

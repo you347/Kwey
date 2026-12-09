@@ -32,10 +32,11 @@ from datetime import date
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.api import deps
+from app.api.guard import require_token
 from app.parser.frontmatter import parse_frontmatter
 from app.paths import AppPaths, PathError, normalize_rel, sanitize_filename
 from app.vault.provenance import ActorContext
@@ -670,8 +671,9 @@ def _build_frontmatter(title: str, url: str, tags: List[str], clipped: str) -> D
 
 # ------------------------------------------------------------------ 接口
 @router.post("/preview")
-async def preview(req: ClipRequest) -> Dict[str, Any]:
+async def preview(req: ClipRequest, request: Request) -> Dict[str, Any]:
     """只抓取并转换成 Markdown 供确认，不写任何文件。"""
+    require_token(request, "read")
     vault = deps.require_vault()
     url = _assert_public_url(req.url)
     final_url, html, content_type = _fetch_html(url)
@@ -696,8 +698,9 @@ async def preview(req: ClipRequest) -> Dict[str, Any]:
 
 
 @router.post("/url")
-async def clip_url(req: ClipRequest) -> Dict[str, Any]:
+async def clip_url(req: ClipRequest, request: Request) -> Dict[str, Any]:
     """抓取网页并写入剪藏笔记（同 source URL 已存在时原地更新）。"""
+    require_token(request, "write")
     vault = deps.require_vault()
     url = _assert_public_url(req.url)
     final_url, html, _content_type = _fetch_html(url)

@@ -53,12 +53,17 @@ def base_ops() -> List[Dict[str, Any]]:
 
 
 @pytest.fixture
-def compile_client(client):
+def compile_client(client, vault_dir):
     """复用统一 {code,data,message} 包装的 app，按需挂载路由并清理依赖覆盖。"""
+    from app.agent.auth import TokenStore
+
     paths = {getattr(route, "path", None) for route in client.app.routes}
     if "/api/compile/preview" not in paths:
         client.app.include_router(compile_router)
+    token = TokenStore(vault_dir).issue("admin", "test")["token"]
+    client.headers["X-Kwey-Token"] = token
     yield client
+    client.headers.pop("X-Kwey-Token", None)
     client.app.dependency_overrides.pop(get_compile_provider, None)
 
 

@@ -16,11 +16,13 @@ def _body(resp):
 
 
 @pytest.fixture
-def client(services):
+def client(services, vault_dir):
     """本卡 router 已在 server.py 注册；用标准 client fixture 的 app。"""
     from fastapi.testclient import TestClient
+    from app.agent.auth import TokenStore
     from app.server import create_app
-    with TestClient(create_app()) as c:
+    token = TokenStore(vault_dir).issue("admin", "test")["token"]
+    with TestClient(create_app(), headers={"X-Kwey-Token": token}) as c:
         yield c
 
 

@@ -54,13 +54,15 @@ ARTICLE_HTML = """<!DOCTYPE html>
 
 # ------------------------------------------------------------------ fixtures
 @pytest.fixture
-def api(client):
+def api(client, vault_dir):
     """把本卡两个 router 挂到测试 app 上（集成卡统一在 server.py 注册）。"""
+    from app.agent.auth import TokenStore
     from app.api.routes_clip import router as clip_router
     from app.api.routes_review import router as review_router
 
     client.app.include_router(review_router)
     client.app.include_router(clip_router)
+    client.headers["X-Kwey-Token"] = TokenStore(vault_dir).issue("admin", "test")["token"]
     return client
 
 

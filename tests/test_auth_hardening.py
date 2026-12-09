@@ -235,3 +235,66 @@ def test_store_file_missing_means_empty(vault_dir: Path):
     assert getattr(exc_info.value, "status_code", None) == 401
     issued = store.issue("read", "冷启动")
     assert issued["token"]
+
+
+@pytest.mark.parametrize(
+    "method,url,json_body",
+    [
+        ("post", "/api/compile/preview", {"instruction": "x"}),
+        ("post", "/api/compile/apply", {"ops": [], "confirm": True}),
+        ("get", "/api/compile/health", None),
+        ("post", "/api/rag/ask", {"question": "hello"}),
+        ("get", "/api/memory", None),
+        ("post", "/api/memory/inject", {"max_chars": 1000}),
+        ("post", "/api/memory/update", {"ops": []}),
+        ("get", "/api/memory/projects", None),
+        ("put", "/api/memory/projects", {"entries": []}),
+        ("get", "/api/theme/custom", None),
+        ("put", "/api/theme/custom", {"css": "", "enabled": False}),
+        ("delete", "/api/theme/custom", None),
+        ("post", "/api/theme/generate", {"request": "dark"}),
+        ("post", "/api/clip/preview", {"url": "http://93.184.216.34/"}),
+        ("post", "/api/clip/url", {"url": "http://93.184.216.34/"}),
+        ("post", "/api/capture", {"text": "note"}),
+        ("get", "/api/inbox", None),
+        ("post", "/api/inbox/suggest", {}),
+        ("post", "/api/inbox/apply", {"items": []}),
+        ("post", "/api/import/scan", {"source": "."}),
+        ("post", "/api/import/apply", {"source": "."}),
+        ("get", "/api/autopush/config", None),
+        ("put", "/api/autopush/config", {"enabled": False}),
+        ("post", "/api/autopush/run", None),
+        ("get", "/api/autopush/status", None),
+        ("get", "/api/autopush/remotes", None),
+        ("post", "/api/autopush/bind", {"url": "https://example.com/a.git"}),
+    ],
+)
+def test_extended_routes_no_token_401(client, method: str, url: str, json_body):
+    """Phase 1 鉴权收口：新增保护端点无 token 一律 401。"""
+    r = _request(client, method, url, json_body)
+    assert r.status_code == 401, f"{method.upper()} {url} 应返回 401，实际 {r.status_code}"
+
+
+def test_extended_write_routes_reject_read_token_403(client):
+    """Phase 1 鉴权收口：read token 调写/生成/触发端点返回 403。"""
+    admin = _bootstrap_admin(client)
+    ro = _issue(client, admin, "read", "只读扩展")
+    for method, url, body in [
+        ("post", "/api/compile/preview", {"instruction": "x"}),
+        ("post", "/api/compile/apply", {"ops": [], "confirm": True}),
+        ("post", "/api/memory/update", {"ops": []}),
+        ("put", "/api/memory/projects", {"entries": []}),
+        ("put", "/api/theme/custom", {"css": "", "enabled": False}),
+        ("delete", "/api/theme/custom", None),
+        ("post", "/api/theme/generate", {"request": "dark"}),
+        ("post", "/api/clip/url", {"url": "http://93.184.216.34/"}),
+        ("post", "/api/capture", {"text": "note"}),
+        ("post", "/api/inbox/suggest", {}),
+        ("post", "/api/inbox/apply", {"items": []}),
+        ("post", "/api/import/apply", {"source": "."}),
+        ("put", "/api/autopush/config", {"enabled": False}),
+        ("post", "/api/autopush/run", None),
+        ("post", "/api/autopush/bind", {"url": "https://example.com/a.git"}),
+    ]:
+        r = _request(client, method, url, body, headers=_hdr(ro))
+        assert r.status_code == 403, f"{method.upper()} {url} 应返回 403，实际 {r.status_code}"

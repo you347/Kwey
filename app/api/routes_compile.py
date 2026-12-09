@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.agent.compiler import (
@@ -27,9 +27,14 @@ from app.agent.compiler import (
 from app.agent.ops import apply_ops
 from app.agent.provider import AgentProvider, ProviderError
 from app.api import deps
+from app.api.guard import require_token
 from app.vault.provenance import ActorContext
 
 router = APIRouter(prefix="/api/compile", tags=["compile"])
+
+
+def _require_write(request: Request) -> None:
+    require_token(request, "write")
 
 # AI 编译 ops + 人工确认：保留 Agent 派生身份。
 COMPILE_ACTOR = ActorContext(kind="agent", name="kwey-compile", origin="local-ui-apply")
@@ -66,7 +71,7 @@ class ApplyRequest(BaseModel):
     confirm: bool = False
 
 
-@router.post("/preview")
+@router.post("/preview", dependencies=[Depends(_require_write)])
 async def compile_preview(req: PreviewRequest, provider: Any = Depends(get_compile_provider)):
     """预演：生成 ops + diff + 报告，不写盘。"""
     vault = deps.require_vault()
@@ -86,8 +91,9 @@ async def compile_preview(req: PreviewRequest, provider: Any = Depends(get_compi
 
 
 @router.post("/apply")
-async def compile_apply(req: ApplyRequest):
+async def compile_apply(req: ApplyRequest, request: Request):
     """确认应用：guard raw 只读 + wiki 分层后复用 apply_ops。"""
+    require_token(request, "write")
     if not req.confirm:
         raise HTTPException(
             status_code=400,
@@ -100,8 +106,9 @@ async def compile_apply(req: ApplyRequest):
 
 
 @router.get("/health")
-async def compile_health():
+async def compile_health(request: Request):
     """只读体检；返回孤儿 / 断链 / schema 漂移 / MOC 缺失及修复建议。"""
+    require_token(request, "read")
     vault = deps.require_vault()
     data = health_check(vault)
     return {"code": 0, "data": data, "message": "ok"}

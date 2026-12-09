@@ -19,12 +19,13 @@ import json
 import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.agent.provider import AgentProvider, ProviderError
 from app.api import deps
+from app.api.guard import require_token
 from app.freshness import parse_as_of_param
 from app.index.context import build_context
 
@@ -247,8 +248,9 @@ def _rag_stream(
 
 
 @router.post("/ask")
-async def rag_ask(req: RagAskRequest):
+async def rag_ask(req: RagAskRequest, request: Request):
     """知识库问答：带引用答案 / 无 Provider 摘录降级。"""
+    require_token(request, "read")
     question = (req.question or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="question 不能为空")

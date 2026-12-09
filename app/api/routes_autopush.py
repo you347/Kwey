@@ -16,10 +16,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api import deps
+from app.api.guard import require_token
 from app.vault.autopush import AutoPushService
 
 router = APIRouter(prefix="/api/autopush", tags=["autopush"])
@@ -75,13 +76,15 @@ def stop_autopush() -> None:
 
 
 @router.get("/config")
-async def autopush_config():
+async def autopush_config(request: Request):
+    require_token(request, "read")
     vault = deps.require_vault()
     return {"code": 0, "data": _get_autopush(vault).get_config(), "message": "ok"}
 
 
 @router.put("/config")
-async def autopush_update_config(req: AutopushConfigRequest):
+async def autopush_update_config(req: AutopushConfigRequest, request: Request):
+    require_token(request, "write")
     vault = deps.require_vault()
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
     try:
@@ -92,22 +95,25 @@ async def autopush_update_config(req: AutopushConfigRequest):
 
 
 @router.post("/run")
-async def autopush_run():
+async def autopush_run(request: Request):
     """立即推送（手动触发不受 enabled 限制）；冲突返回 data.status=paused。"""
+    require_token(request, "write")
     vault = deps.require_vault()
     data = _get_autopush(vault).run(reason="manual")
     return {"code": 0, "data": data, "message": "ok"}
 
 
 @router.get("/status")
-async def autopush_status():
+async def autopush_status(request: Request):
+    require_token(request, "read")
     vault = deps.require_vault()
     return {"code": 0, "data": _get_autopush(vault).status(), "message": "ok"}
 
 
 @router.get("/remotes")
-async def autopush_remotes():
+async def autopush_remotes(request: Request):
     """列已绑定远端 + 仓库当前分支（设置页绑定 UI 的数据源）。"""
+    require_token(request, "read")
     vault = deps.require_vault()
     svc = _get_autopush(vault)
     return {
@@ -123,8 +129,9 @@ async def autopush_remotes():
 
 
 @router.post("/bind")
-async def autopush_bind(req: BindRequest):
+async def autopush_bind(req: BindRequest, request: Request):
     """绑定或替换远端地址（写入 .git/config；不保存到 Kwey 配置）。"""
+    require_token(request, "write")
     vault = deps.require_vault()
     try:
         data = _get_autopush(vault).bind_remote(

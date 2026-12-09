@@ -15,10 +15,13 @@ from app.api.routes_theme import router as theme_router
 
 
 @pytest.fixture
-def theme_client(client):
+def theme_client(client, vault_dir):
+    from app.agent.auth import TokenStore
+
     paths = {getattr(route, "path", None) for route in client.app.routes}
     if "/api/theme/custom" not in paths:
         client.app.include_router(theme_router)
+    client.headers["X-Kwey-Token"] = TokenStore(vault_dir).issue("admin", "test")["token"]
     return client
 
 
