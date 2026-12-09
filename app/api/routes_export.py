@@ -20,34 +20,187 @@ from app.paths import normalize_rel
 
 router = APIRouter(prefix="/api", tags=["export"])
 
-# 独立 HTML 的基础排版样式（不依赖任何外部 CSS）
-_BASE_CSS = (
-    "body{max-width:820px;margin:40px auto;padding:0 20px;"
-    "font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;"
-    "line-height:1.7;color:#222;}"
-    "h1,h2,h3,h4,h5,h6{line-height:1.3;border-bottom:1px solid #eee;padding-bottom:.3em;}"
-    "pre{background:#f6f8fa;padding:12px;overflow:auto;}"
-    "code{background:#f6f8fa;padding:2px 4px;border-radius:3px;}"
-    "pre code{background:none;padding:0;}"
-    "img{max-width:100%;}"
-    "blockquote{border-left:4px solid #ddd;margin:0;padding-left:1em;color:#666;}"
-    "table{border-collapse:collapse;}td,th{border:1px solid #ddd;padding:6px 12px;}"
-    "a{color:#0969da;}"
-)
+# 独立 HTML 的基础排版样式（不依赖任何外部 CSS / 字体 / 网络资源）
+# 与主应用「纸墨」皮肤同源：暖纸底、衬线标题、单一强调色、克制圆角。
+_BASE_CSS = """
+:root{
+  --page:#fffdf8;
+  --ink:#221e18;
+  --ink-2:#5d5549;
+  --ink-3:#867d6e;
+  --line:#e7dfd1;
+  --line-2:#d8cebc;
+  --code-bg:#f6f2e9;
+  --accent:#b5452c;
+  --accent-soft:rgba(181,69,44,.09);
+  --mark:#f3e6c8;
+  --font-body:"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Noto Sans SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  --font-display:"Source Han Serif SC","Noto Serif SC","Songti SC","STSong",SimSun,Georgia,serif;
+  --font-mono:"Cascadia Code","JetBrains Mono",Consolas,"Courier New",monospace;
+}
+*{box-sizing:border-box;}
+html{-webkit-text-size-adjust:100%;}
+body{
+  max-width:760px;margin:0 auto;padding:56px 28px 72px;
+  background:var(--page);color:var(--ink);
+  font-family:var(--font-body);font-size:16px;line-height:1.78;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+::selection{background:var(--accent-soft);}
+body>h1{
+  margin:0 0 1.4em;padding-bottom:.42em;
+  font-family:var(--font-display);font-size:2rem;font-weight:600;
+  line-height:1.28;letter-spacing:.01em;
+  border-bottom:1px solid var(--line-2);
+}
+h2,h3,h4,h5,h6{line-height:1.35;letter-spacing:.005em;}
+h2{font-family:var(--font-display);font-size:1.5rem;font-weight:600;margin:1.9em 0 .65em;}
+h3{font-family:var(--font-display);font-size:1.2rem;font-weight:600;margin:1.6em 0 .55em;}
+h4{font-size:1.02rem;font-weight:600;margin:1.5em 0 .5em;}
+h5,h6{font-size:.94rem;font-weight:600;margin:1.3em 0 .4em;}
+p{margin:0 0 1.05em;}
+small{color:var(--ink-3);}
+a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
+a:hover{text-decoration-thickness:2px;}
+ul,ol{margin:0 0 1.05em;padding-left:1.5em;}
+li{margin:.28em 0;}
+li>ul,li>ol{margin:.28em 0 .4em;}
+hr{border:0;border-top:1px solid var(--line-2);margin:2.2em 0;}
+mark{background:var(--mark);color:inherit;padding:0 .12em;border-radius:2px;}
+kbd{
+  font-family:var(--font-mono);font-size:.78em;padding:.1em .4em;
+  border:1px solid var(--line-2);border-bottom-width:2px;border-radius:4px;
+  background:var(--code-bg);color:var(--ink-2);
+}
+/* ---- 代码 ---- */
+code,kbd,pre,samp{font-family:var(--font-mono);}
+code{
+  font-size:.88em;padding:.12em .36em;border-radius:4px;
+  background:var(--code-bg);border:1px solid var(--line);color:var(--ink);
+}
+pre{
+  margin:0 0 1.2em;padding:14px 16px;overflow:auto;
+  background:var(--code-bg);border:1px solid var(--line);border-radius:8px;
+  font-size:.84em;line-height:1.7;tab-size:2;
+}
+pre code{background:none;border:0;padding:0;font-size:1em;color:inherit;}
+/* ---- 引用 ---- */
+blockquote{
+  margin:1.4em 0;padding:.15em 1.15em;
+  border-left:3px solid var(--accent);background:var(--accent-soft);
+  color:var(--ink-2);border-radius:0 6px 6px 0;
+}
+blockquote>:last-child{margin-bottom:0;}
+/* ---- 表格 ---- */
+table{
+  width:100%;margin:1.4em 0;border-collapse:collapse;
+  font-size:.92em;line-height:1.6;
+}
+th,td{
+  border:1px solid var(--line-2);padding:8px 12px;
+  text-align:left;vertical-align:top;
+}
+th{background:var(--code-bg);font-weight:600;color:var(--ink);}
+tbody tr:nth-child(even){background:#fbf8f1;}
+/* ---- 图片 ---- */
+img{display:block;max-width:100%;height:auto;margin:1.4em auto;border-radius:6px;}
+figure{margin:1.4em 0;}
+figure>img{margin:0 auto;}
+figcaption{margin-top:.5em;text-align:center;font-size:.82em;color:var(--ink-3);}
+/* ---- 双链 / 标签（与预览渲染产物同名类） ---- */
+.kwey-wikilink{
+  color:var(--accent);text-decoration:none;
+  border-bottom:1px solid var(--line-2);
+  padding-bottom:1px;cursor:pointer;
+}
+.kwey-wikilink:hover{border-bottom-color:var(--accent);}
+.kwey-wikilink--broken{
+  color:var(--ink-3);border-bottom:1px dashed var(--line-2);
+  cursor:not-allowed;
+}
+.kwey-wikilink--broken:hover{border-bottom-color:var(--ink-3);}
+.kwey-embed{
+  display:inline-block;padding:.1em .55em;border-radius:4px;
+  background:var(--code-bg);border:1px dashed var(--line-2);
+  color:var(--ink-3);font-size:.85em;
+}
+.kwey-tag,.kwey-tag[data-tag]{
+  display:inline-block;padding:.06em .5em;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent);
+  font-family:var(--font-mono);font-size:.78em;letter-spacing:.02em;
+  white-space:nowrap;
+}
+/* ---- 小屏阅读 ---- */
+@media (max-width:640px){
+  body{padding:34px 18px 52px;font-size:15.5px;}
+  body>h1{font-size:1.6rem;}
+  h2{font-size:1.3rem;}
+  h3{font-size:1.1rem;}
+  pre{padding:12px;font-size:.8em;}
+  th,td{padding:6px 9px;}
+}
+/* ---- 屏幕端深色（打印始终走浅色） ---- */
+@media screen and (prefers-color-scheme:dark){
+  :root{
+    --page:#14161a;--ink:#ece7dc;--ink-2:#a9a396;--ink-3:#8a8377;
+    --line:#2b2f36;--line-2:#3b414b;--code-bg:#1c1f24;
+    --accent:#e2b15f;--accent-soft:rgba(226,177,95,.12);--mark:#4a3d22;
+  }
+  tbody tr:nth-child(even){background:#191c21;}
+}
+"""
 
 _IMG_SRC_RE = re.compile(r'<img\s+([^>]*?)src="([^"]+)"', re.IGNORECASE)
 
-# 打印/PDF 追加样式：A4 分页 + 避免标题/代码/图片被跨页截断
-_PRINT_CSS = (
-    "@page{size:A4;margin:18mm 16mm;}"
-    "@media print{"
-    "body{max-width:none;margin:0;padding:0;font-size:11pt;}"
-    "h1,h2,h3,h4,h5,h6{page-break-after:avoid;}"
-    "pre,blockquote,table,img{page-break-inside:avoid;}"
-    "pre{white-space:pre-wrap;word-break:break-word;}"
-    "a{color:#222;text-decoration:none;}"
-    "}"
-)
+# 打印/PDF 追加样式：A4 分页 + 页边距/页码 + 避免标题/代码/图片/表格被跨页截断
+# 打印时强制浅色，保证黑白打印机也有足够对比、不出现大面积深色底。
+_PRINT_CSS = """
+@page{
+  size:A4;
+  margin:18mm 16mm 20mm;
+  @bottom-center{
+    content:counter(page) " / " counter(pages);
+    font-size:9pt;
+    color:#666;
+  }
+}
+@media print{
+  :root{
+    --page:#fff;--ink:#111;--ink-2:#333;--ink-3:#555;
+    --line:#e0e0e0;--line-2:#bbb;--code-bg:#f4f4f4;
+    --accent:#000;--accent-soft:#f2f2f2;--mark:#eee;
+  }
+  html,body{background:#fff !important;color:#111 !important;}
+  body{max-width:none;margin:0;padding:0;font-size:11pt;line-height:1.65;}
+  body>h1{font-size:20pt;border-bottom:1px solid #bbb;}
+  h1,h2,h3,h4,h5,h6{page-break-after:avoid;break-after:avoid;color:#000;}
+  h2{font-size:15pt;}
+  h3{font-size:13pt;}
+  pre,blockquote,table,img,figure{page-break-inside:avoid;break-inside:avoid;}
+  pre{
+    white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
+    background:#f4f4f4 !important;border-color:#ddd;font-size:9pt;line-height:1.5;
+  }
+  code{background:#f4f4f4 !important;border-color:#ddd;color:#111;}
+  pre code{background:none !important;border:0;}
+  a{color:#111;text-decoration:none;}
+  .kwey-wikilink{color:#111;border-bottom:1px dotted #999;text-decoration:none;}
+  .kwey-wikilink--broken{
+    color:#666;text-decoration:line-through;text-decoration-thickness:1px;
+  }
+  .kwey-tag,.kwey-tag[data-tag]{
+    background:none !important;border:1px solid #bbb;color:#333;
+  }
+  blockquote{background:none !important;border-left:2px solid #999;color:#333;}
+  table{font-size:9.5pt;}
+  thead{display:table-header-group;}
+  tr{page-break-inside:avoid;break-inside:avoid;}
+  th,td{border-color:#bbb;padding:5px 8px;}
+  tbody tr:nth-child(even){background:#fafafa !important;}
+  img{max-width:100% !important;height:auto;border-radius:0;}
+  p,li{orphans:3;widows:3;}
+}
+"""
 
 _FORMATS = ("md", "html", "print", "pdf")
 
@@ -91,6 +244,7 @@ def _document(title: str, body_html: str, extra_css: str = "") -> str:
         "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n"
         "<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        "<meta name=\"color-scheme\" content=\"light dark\">\n"
         f"<title>{escape(title)}</title>\n"
         f"<style>{_BASE_CSS}{extra_css}</style>\n</head>\n<body>\n"
         f"<h1>{escape(title)}</h1>\n"
