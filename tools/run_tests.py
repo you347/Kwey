@@ -51,7 +51,8 @@ def build(suite: str):
     if suite == "fast":
         cmd = PYTEST + CORE_FILES + ["-q", "-m", "not perf"]
         cmd += ["--basetemp", _basetemp(suite)]
-        return cmd, None
+        # conftest 用预建索引模板跳过每个用例的建表 + full_scan（隔离性不变）
+        return cmd, {**os.environ, "KWEY_FAST_FIXTURES": "1"}
     if suite == "full":
         cmd = PYTEST + ["tests/", "-q", "--basetemp", _basetemp(suite)]
         return cmd, None

@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,15 +125,29 @@ def build_state(files):
     syntax_errors = []
     sinks = []
     node_missing = False
+    pairs = []
     for path in files:
         src, found = scan_file(path)
         sinks.extend(found)
+        pairs.append((path, src))
+
+    def _check(pair):
+        path, src = pair
         try:
             code, err = check_syntax(path, src)
-            if code:
-                syntax_errors.append((path.relative_to(ROOT).as_posix(), err.splitlines()[:3]))
+            return path, code, err, False
         except FileNotFoundError:
-            node_missing = True
+            return path, 0, "", True
+
+    # 每个文件启动一个 node 进程；73 个模块串行约 5.8s，并发后约 1s。
+    # pool.map 保持输入顺序，错误清单顺序稳定，便于与基线比对。
+    workers = min(12, os.cpu_count() or 4)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for path, code, err, missing in pool.map(_check, pairs):
+            if missing:
+                node_missing = True
+            elif code:
+                syntax_errors.append((path.relative_to(ROOT).as_posix(), err.splitlines()[:3]))
     per_file = {}
     for s in sinks:
         per_file[s["file"]] = per_file.get(s["file"], 0) + 1

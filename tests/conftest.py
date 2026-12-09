@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -69,15 +70,13 @@ MEETING = """# 会议记录
 """
 
 
-@pytest.fixture
-def vault_dir(tmp_path: Path) -> Path:
-    """结构化临时 vault：
-    - 欢迎.md（frontmatter：title/tags/created/自定义字段；行内标签；双链；嵌入）
-    - notes/读书/2026计划.md（嵌套目录；引用 欢迎；嵌入附件）
-    - notes/工作/会议记录.md（未链接提及「2026计划」）
-    - attachments/pic.png
-    """
-    root = tmp_path / "我的知识库"
+# fast 套件由 tools/run_tests.py 设置该变量：启用「预建索引模板」加速路径。
+# 全量 pytest / CI full 不设置，保持原来的逐用例新建空目录行为，零回归。
+FAST_DB_TEMPLATE = os.environ.get("KWEY_FAST_FIXTURES") == "1"
+
+
+def _write_vault_files(root: Path) -> None:
+    """结构化样例：模板与常规 fixture 共用同一份写盘逻辑。"""
     (root / "notes" / "读书").mkdir(parents=True)
     (root / "notes" / "工作").mkdir(parents=True)
     (root / "attachments").mkdir()
@@ -85,6 +84,48 @@ def vault_dir(tmp_path: Path) -> Path:
     (root / "notes" / "读书" / "2026计划.md").write_text(PLAN, encoding="utf-8")
     (root / "notes" / "工作" / "会议记录.md").write_text(MEETING, encoding="utf-8")
     (root / "attachments" / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+
+
+@pytest.fixture(scope="session")
+def _vault_template(tmp_path_factory) -> Path:
+    """预建一份含完整索引的 vault 模板（只建一次，session 级）。
+
+    ``VaultService.open_vault()`` 在 ``index_ready_at`` 存在时只做
+    ``restore_graph``，不重扫附件 / OCR；因此复制这份模板可省掉每个用例的
+    SQLite 建表与 full_scan。每个用例仍复制到自己独立的 tmp_path 目录，
+    磁盘隔离与逐用例新建完全一致。
+    """
+    root = tmp_path_factory.mktemp("kwey-vault-template") / "我的知识库"
+    _write_vault_files(root)
+    deps.init_services(root, open_now=True)
+    deps.reset_services()  # 关闭连接，让 WAL 合并回主库文件
+    return root
+
+
+@pytest.fixture
+def vault_dir(tmp_path: Path, request) -> Path:
+    """结构化临时 vault（每个用例独立目录）。
+
+    - 欢迎.md（frontmatter：title/tags/created/自定义字段；行内标签；双链；嵌入）
+    - notes/读书/2026计划.md（嵌套目录；引用 欢迎；嵌入附件）
+    - notes/工作/会议记录.md（未链接提及「2026计划」）
+    - attachments/pic.png
+    """
+    root = tmp_path / "我的知识库"
+    if FAST_DB_TEMPLATE:
+        template = request.getfixturevalue("_vault_template")
+        # 笔记文件直接写（比 Windows 上的整目录 copytree 快约 20ms），
+        # 只复制两个已建好表的 SQLite 主库；运行期状态文件不跨用例传递，
+        # WAL/SHM 也不复制（模板关闭连接后主库已完整）。
+        _write_vault_files(root)
+        kwey = root / ".kwey"
+        kwey.mkdir(parents=True, exist_ok=True)
+        for name in ("index.db", "duty.db"):
+            src = template / ".kwey" / name
+            if src.is_file():
+                shutil.copy2(src, kwey / name)
+        return root
+    _write_vault_files(root)
     return root
 
 
@@ -112,9 +153,37 @@ def install_auth_overrides(app):
     return app
 
 
+@pytest.fixture(scope="session")
+def _fast_app():
+    """快速模式复用同一个 app：避免每个用例重新注册 40+ 路由与中间件。"""
+    return install_auth_overrides(create_app())
+
+
+@pytest.fixture(scope="session")
+def _fast_client(_fast_app):
+    """复用 HTTP 客户端；请求经 app 读取当前全局 deps，不缓存服务实例。"""
+    c = TestClient(_fast_app)
+    try:
+        yield c
+    finally:
+        c.close()
+
+
 @pytest.fixture
-def client(services):
-    """FastAPI TestClient（lifespan 已执行：WS hub 绑定 EventBus）。"""
+def client(services, request):
+    """FastAPI TestClient。
+
+    常规模式走完整 lifespan（WS hub 绑定 EventBus、启停 autopush/duty）。
+    快速模式复用 session 级 app 并只做请求：``hub.setup()`` 需要运行中的
+    事件循环，而 fast 白名单不含任何 WS / 生命周期断言用例。
+    """
+    if FAST_DB_TEMPLATE:
+        app = request.getfixturevalue("_fast_app")
+        app.state.lifecycle = "running"
+        c = request.getfixturevalue("_fast_client")
+        c.cookies.clear()  # 清除跨用例残留，保持请求级隔离
+        yield c
+        return
     app = install_auth_overrides(create_app())
     with TestClient(app) as c:
         yield c
