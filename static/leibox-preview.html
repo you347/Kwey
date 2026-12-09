@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-skin="ink">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Kwey · LeiBox 组件预览（开发用）</title>
+  <link rel="stylesheet" href="/static/css/themes.css"/>
+  <link rel="stylesheet" href="/static/css/base.css"/>
+  <link rel="stylesheet" href="/static/css/leibox.css"/>
+  <style>
+    body { overflow: auto; padding: 24px; gap: 24px; }
+    .lbx-demo { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: var(--bg-alt); }
+    .lbx-demo h2 { font-size: var(--fs-md); margin-bottom: 12px; color: var(--text-secondary); }
+    .lbx-demo__stage { min-height: 120px; display: flex; align-items: center; justify-content: center; }
+  </style>
+</head>
+<body>
+  <h1>LeiBox 组件预览</h1>
+  <div class="lbx-demo"><h2>ai-generating（AI 等待反馈）</h2><div class="lbx-demo__stage" id="d-ai"></div></div>
+  <div class="lbx-demo"><h2>thinking-orbs（思考态）</h2><div class="lbx-demo__stage" id="d-orbs"></div></div>
+  <div class="lbx-demo"><h2>pixel-toggle（主题开关）</h2><div class="lbx-demo__stage" id="d-toggle"></div></div>
+  <div class="lbx-demo"><h2>tactile-push-button（主 CTA）</h2><div class="lbx-demo__stage" id="d-tactile"></div></div>
+  <div class="lbx-demo"><h2>liquid-metal（品牌字标，WebGL2）</h2><div class="lbx-demo__stage" id="d-metal"></div></div>
+
+  <script type="module">
+    import {
+      mountAiGenerating, mountThinkingOrbs, mountPixelToggle, mountTactileButton, mountLiquidMetal,
+    } from '/static/js/leibox/index.js';
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const log = (name, handle) => console.log(`[preview] ${name}:`, handle ? 'mounted' : 'null');
+    log('ai-generating', await mountAiGenerating(document.querySelector('#d-ai'), { reducedMotion: reduced }));
+    log('thinking-orbs', await mountThinkingOrbs(document.querySelector('#d-orbs'), { state: 'working', size: 64, reducedMotion: reduced }));
+    log('pixel-toggle', await mountPixelToggle(document.querySelector('#d-toggle'), { checked: true, sound: false }));
+    log('tactile-push-button', await mountTactileButton(document.querySelector('#d-tactile')));
+    log('liquid-metal', await mountLiquidMetal(document.querySelector('#d-metal'), { preset: 'silver', showControls: false }));
+  </script>
+</body>
+</html>
