@@ -3,7 +3,7 @@
 ; 构建方式：
 ;   python build.py --installer
 ; 或手工：
-;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.5.3 installer\kwey.iss
+;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.5.4 installer\kwey.iss
 ;
 ; 设计取舍：
 ; - PrivilegesRequired=lowest：默认装到 %LOCALAPPDATA%\Programs\Kwey，不弹 UAC；
@@ -15,7 +15,7 @@
 ; - CloseApplications=yes：升级时自动关掉旧实例，避免"装完还是旧代码"。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.5.3"
+  #define MyAppVersion "0.5.4"
 #endif
 #define MyAppName "Kwey"
 #define MyAppPublisher "Kwey"

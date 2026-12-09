@@ -15,7 +15,7 @@
  */
 
 /** 与 app/server.py 的 FastAPI(version=...) 对齐；仅用于「关于」卡展示。 */
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.5.4';
 
 export const GROUPS = [
   {
