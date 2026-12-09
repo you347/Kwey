@@ -1,3 +1,4 @@
+import { clamp, round1, escapeHtml, escapeAttr, computeFit, zoomTransform, screenToWorldPoint } from './canvas-geometry.js';
 /* C1 Canvas 无限画布：Obsidian 兼容 .canvas（JSON）的看图/编辑面板。
  *
  * 能力：
@@ -507,30 +508,10 @@ function fitView() {
   if (!dom || !cv.data) return;
   const vw = dom.viewport.clientWidth || 800;
   const vh = dom.viewport.clientHeight || 600;
-  const nodes = cv.data.nodes;
-  if (!nodes.length) {
-    cv.scale = 1;
-    cv.tx = 40;
-    cv.ty = 40;
-    applyTransform();
-    return;
-  }
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const node of nodes) {
-    minX = Math.min(minX, node.x);
-    minY = Math.min(minY, node.y);
-    maxX = Math.max(maxX, node.x + node.width);
-    maxY = Math.max(maxY, node.y + node.height);
-  }
-  const w = Math.max(1, maxX - minX);
-  const h = Math.max(1, maxY - minY);
-  const pad = 60;
-  cv.scale = clamp(Math.min((vw - pad * 2) / w, (vh - pad * 2) / h, 1.25), MIN_SCALE, MAX_SCALE);
-  cv.tx = (vw - w * cv.scale) / 2 - minX * cv.scale;
-  cv.ty = (vh - h * cv.scale) / 2 - minY * cv.scale;
+  const view = computeFit(cv.data.nodes, vw, vh, MIN_SCALE, MAX_SCALE);
+  cv.scale = view.scale;
+  cv.tx = view.tx;
+  cv.ty = view.ty;
   applyTransform();
 }
 
@@ -538,14 +519,14 @@ function fitView() {
 function zoomAtCenter(factor) {
   if (!dom || !cv.data) return;
   const rect = dom.viewport.getBoundingClientRect();
-  const mx = rect.width / 2;
-  const my = rect.height / 2;
-  const next = clamp(cv.scale * factor, MIN_SCALE, MAX_SCALE);
-  if (next === cv.scale) return;
-  const k = next / cv.scale;
-  cv.tx = mx - (mx - cv.tx) * k;
-  cv.ty = my - (my - cv.ty) * k;
-  cv.scale = next;
+  const view = zoomTransform(
+    cv.scale, cv.tx, cv.ty, factor,
+    rect.width / 2, rect.height / 2, MIN_SCALE, MAX_SCALE,
+  );
+  if (!view) return;
+  cv.scale = view.scale;
+  cv.tx = view.tx;
+  cv.ty = view.ty;
   applyTransform();
 }
 
@@ -1208,10 +1189,7 @@ function getNode(id) {
 
 function screenToWorld(clientX, clientY) {
   const rect = dom.viewport.getBoundingClientRect();
-  return {
-    x: (clientX - rect.left - cv.tx) / cv.scale,
-    y: (clientY - rect.top - cv.ty) / cv.scale,
-  };
+  return screenToWorldPoint(clientX, clientY, rect.left, rect.top, cv.tx, cv.ty, cv.scale);
 }
 
 function sideToward(node, target) {
@@ -1310,23 +1288,4 @@ function timeLabel() {
 function number(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
-}
-
-function round1(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.round(n * 10) / 10 : 0;
-}
-
-function clamp(value, low, high) {
-  return Math.max(low, Math.min(high, value));
-}
-
-function escapeHtml(text) {
-  return String(text == null ? '' : text)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function escapeAttr(text) {
-  return escapeHtml(text);
 }
