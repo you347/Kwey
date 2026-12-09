@@ -27,6 +27,12 @@ tests/.tmp/
 .pytest-final/
 pytest_*.txt
 
+# 工具 / IDE 配置与探测产物（磁盘保留，仅不入库；不随应用代码一起提交）
+.arts/
+.security/
+.specs/
+.codeartsdoer/
+
 # .workbuddy 只保留项目记忆，探测脚本/临时 vault 不入库
 .workbuddy/*
 !.workbuddy/memory/
