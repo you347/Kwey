@@ -170,6 +170,16 @@ def _fast_client(_fast_app):
 
 
 @pytest.fixture
+def auth_overrides():
+    """``install_auth_overrides`` 本身，供自建 app 的测试夹具请求。
+
+    不要在测试文件里 ``from conftest import install_auth_overrides``：全量收集时
+    ``tests/e2e/conftest.py`` 也叫 ``conftest``，按名字导入会拿到错误的那个。
+    """
+    return install_auth_overrides
+
+
+@pytest.fixture
 def client(services, request):
     """FastAPI TestClient。
 

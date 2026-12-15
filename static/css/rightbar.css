@@ -30,14 +30,13 @@
   background: transparent;
   color: var(--text-dim);
   font-size: var(--fs-xs);
-  letter-spacing: 0.06em;
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--dur-1) ease, background-color var(--dur-1) ease;
 }
 #right-tabs button:hover { color: var(--text); background: color-mix(in srgb, var(--bg-hover) 62%, transparent); }
 #right-tabs button:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
-#right-tabs button.panel-tab--active { color: var(--accent); background: transparent; font-weight: 600; }
+#right-tabs button.panel-tab--active { color: var(--accent-fg); background: transparent; font-weight: 600; }
 #right-tabs button.panel-tab--active::after {
   content: "";
   position: absolute;
@@ -65,7 +64,6 @@
   padding: 10px var(--rightbar-gutter) 6px;
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: 0.08em;
   text-transform: none;
   color: var(--text-secondary);
 }
@@ -110,7 +108,7 @@
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
   color: var(--text-dim);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   line-height: 1.65;
   letter-spacing: 0;
@@ -195,7 +193,7 @@
   overflow: hidden;
   color: var(--text-dim);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -216,7 +214,7 @@
   transition: color var(--dur-1) ease, background-color var(--dur-1) ease, border-color var(--dur-1) ease;
 }
 #rightbar .backlink-item__actions .btn--mini:hover {
-  color: var(--accent);
+  color: var(--accent-fg);
   background: var(--accent-faint);
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
@@ -247,7 +245,7 @@
 #rightbar .panel-empty__hint {
   margin-top: 4px;
   color: color-mix(in srgb, var(--text-dim) 82%, transparent);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   line-height: 1.65;
 }
 /* 聊天首屏提示放在消息流里：左对齐、更紧凑 */
@@ -278,7 +276,7 @@
   align-items: stretch;
   gap: 2px;
 }
-#rightbar .graph-toolbar__label { font-size: 10px; letter-spacing: 0.08em; color: var(--text-dim); }
+#rightbar .graph-toolbar__label { font-size: var(--fs-2xs); color: var(--text-dim); }
 #rightbar .graph-toolbar__select {
   width: 100%;
   max-width: none;
@@ -326,7 +324,7 @@
   border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-dim);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   line-height: 1.7;
   cursor: pointer;
   transition: color var(--dur-1) ease, background-color var(--dur-1) ease;
@@ -377,7 +375,7 @@
 #rightbar .graph-node--neighbor circle { stroke: color-mix(in srgb, var(--accent) 65%, transparent); stroke-width: 1.6; }
 #rightbar .graph-node text {
   fill: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   paint-order: stroke;
   stroke: var(--bg-panel);
   stroke-width: 3px;
@@ -432,7 +430,7 @@
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
   color: var(--text-dim);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   line-height: 1.7;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -476,8 +474,7 @@
   content: "你";
   padding: 0 2px 1px;
   color: var(--text-dim);
-  font-size: 10px;
-  letter-spacing: 0.08em;
+  font-size: var(--fs-2xs);
 }
 #rightbar .chat-msg--user::before { align-self: flex-end; }
 #rightbar .chat-msg--assistant::before { content: "助手"; }
@@ -616,7 +613,7 @@
   padding: 0 2px;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-fg);
   font: inherit;
   cursor: pointer;
 }
@@ -650,7 +647,7 @@
   border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-dim);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   line-height: 1.7;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -709,7 +706,7 @@
   border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
 }
 #rightbar .chat-input textarea {
   min-height: 44px;
@@ -736,8 +733,7 @@
 #rightbar .chat-input__hint {
   margin-right: auto;
   color: var(--text-dim);
-  font-size: 10.5px;
-  letter-spacing: 0.02em;
+  font-size: var(--fs-2xs);
   line-height: 1.6;
   white-space: nowrap;
 }

@@ -78,12 +78,13 @@ def bases_services(bases_vault: Path):
 
 
 @pytest.fixture
-def bases_client(bases_services):
+def bases_client(bases_services, auth_overrides):
     from fastapi.testclient import TestClient
 
     from app.server import create_app
 
-    with TestClient(create_app()) as client:
+    # 视图的增删改是写接口，带写令牌校验；与 conftest 的 client 一样用覆盖层跳过
+    with TestClient(auth_overrides(create_app())) as client:
         yield client
 
 

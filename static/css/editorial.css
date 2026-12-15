@@ -20,7 +20,7 @@ body::before {
   background:
     radial-gradient(46vmax 38vmax at 18% 4%, var(--ambient-a), transparent 62%),
     radial-gradient(42vmax 40vmax at 92% 96%, var(--ambient-b), transparent 60%);
-  animation: ambient-drift 46s ease-in-out infinite alternate;
+  animation: ambient-drift 46s var(--ease-in-out) infinite alternate;
 }
 
 body::after {
@@ -82,14 +82,14 @@ body::after {
   letter-spacing: 0.035em;
 }
 
-.titlebar__brand::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  margin-right: 10px;
-  background: var(--accent);
-  transform: rotate(45deg);
-  box-shadow: 0 0 12px var(--accent-faint);
+.titlebar__mark {
+  width: 15px;
+  height: auto;
+  aspect-ratio: 663 / 793;
+  margin-right: 9px;
+  color: var(--accent-fg);
+  filter: drop-shadow(0 0 6px var(--accent-faint));
+  flex: none;
 }
 
 .titlebar__vault {
@@ -106,13 +106,13 @@ body::after {
   font-family: var(--font-sans);
   font-size: var(--fs-xs);
   font-weight: 400;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
   cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  transition: color var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
 }
 
 .titlebar__vault:hover {
-  color: var(--accent);
+  color: var(--accent-fg);
   background: var(--accent-faint);
   border-color: transparent;
 }
@@ -142,10 +142,10 @@ body::after {
 
 .ribbon__btn {
   position: relative;
-  width: 36px;
-  height: 36px;
+  width: var(--ctl-h-lg);
+  height: var(--ctl-h-lg);
   border-radius: var(--radius-md);
-  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+  transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
 }
 
 .ribbon__btn .icon { width: 18px; height: 18px; }
@@ -156,7 +156,7 @@ body::after {
 }
 
 .ribbon__btn--active {
-  color: var(--accent);
+  color: var(--accent-fg);
   background: var(--accent-faint);
 }
 
@@ -167,7 +167,7 @@ body::after {
   top: 50%;
   width: 2px;
   height: 18px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   transform: translateY(-50%);
   box-shadow: 0 0 10px var(--accent);
@@ -186,9 +186,9 @@ body::after {
 
 .sidebar__header {
   padding: 14px 12px 7px;
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
-  letter-spacing: 0.14em;
+  letter-spacing: 0;
   color: var(--text-dim);
 }
 
@@ -202,11 +202,11 @@ body::after {
   position: relative;
   padding: 6px 10px;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 
 .panel-tabs button.panel-tab--active {
-  color: var(--accent);
+  color: var(--accent-fg);
   background: transparent;
   font-weight: 600;
 }
@@ -218,11 +218,11 @@ body::after {
   right: 10px;
   bottom: -1px;
   height: 2px;
-  border-radius: 2px 2px 0 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: var(--accent);
 }
 
-.panel-view { animation: panel-reveal 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+.panel-view { animation: panel-reveal var(--dur-2) var(--ease-out); }
 @keyframes panel-reveal {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: none; }
@@ -259,7 +259,7 @@ body::after {
   border: 1px solid transparent;
   border-radius: var(--radius-md) var(--radius-md) 0 0;
   color: var(--text-dim);
-  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
 }
 
 .tab:hover {
@@ -282,7 +282,7 @@ body::after {
   left: 12px;
   right: 12px;
   height: 2px;
-  border-radius: 0 0 2px 2px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   background: var(--accent);
 }
 
@@ -302,11 +302,11 @@ body::after {
   padding: 3px;
   background: color-mix(in srgb, var(--bg-alt) 72%, transparent);
   border-color: var(--border-faint);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .mode-switch .btn--mini {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 1px 11px;
   color: var(--text-dim);
 }
@@ -314,7 +314,6 @@ body::after {
 .mode-switch .btn--mini.btn--active {
   background: var(--bg);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
 .note-title {
@@ -327,7 +326,7 @@ body::after {
   font-size: calc(var(--font-editor) + 11px);
   font-weight: 600;
   line-height: 1.32;
-  letter-spacing: -0.015em;
+  letter-spacing: 0;
 }
 
 .note-title::after {
@@ -336,7 +335,7 @@ body::after {
   width: 34px;
   height: 2px;
   margin-top: 12px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   opacity: 0.85;
 }
@@ -369,61 +368,6 @@ body::after {
   background: color-mix(in srgb, var(--bg-alt) 55%, transparent);
 }
 
-.preview-pane {
-  padding: 30px 38px 56px;
-  font-size: calc(var(--font-editor) + 0.5px);
-  line-height: 1.85;
-}
-
-/* 阅读排版：衬线标题 + 更克制的分隔 */
-.markdown-body h1,
-.markdown-body h2,
-.markdown-body h3,
-.markdown-body h4 {
-  font-family: var(--font-display);
-  letter-spacing: -0.01em;
-}
-
-.markdown-body h1 {
-  font-size: 1.75em;
-  font-weight: 600;
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-.markdown-body h2 {
-  font-size: 1.36em;
-  border-bottom: none;
-  padding-bottom: 0;
-  margin-top: 1.6em;
-}
-
-.markdown-body h1 + p,
-.markdown-body h2 + p { margin-top: 0.45em; }
-
-.markdown-body p { margin: 0.62em 0; }
-
-.markdown-body blockquote {
-  border-left: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent-faint) 45%, transparent);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-}
-
-.markdown-body code,
-.markdown-body pre,
-.kwey-doc code,
-.kwey-doc pre {
-  font-family: var(--font-mono);
-}
-
-.markdown-body a {
-  color: var(--accent);
-  text-underline-offset: 2px;
-}
-
-.markdown-body table th {
-  background: color-mix(in srgb, var(--bg-alt) 70%, transparent);
-}
 
 /* ---------------- 欢迎屏：杂志封面 ---------------- */
 .welcome-screen {
@@ -437,7 +381,7 @@ body::after {
   width: min(62vmin, 520px);
   height: min(62vmin, 520px);
   border: 1px solid var(--border-faint);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   pointer-events: none;
 }
 
@@ -475,7 +419,7 @@ body::after {
   display: block;
   margin-top: 14px;
   font-family: var(--font-sans);
-  font-size: 9.5px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.32em;
   color: var(--text-dim);
@@ -484,7 +428,7 @@ body::after {
 .welcome-screen__hint {
   max-width: 460px;
   font-size: calc(var(--fs-sm) + 0.5px);
-  line-height: 1.75;
+  line-height: var(--leading-body);
   color: var(--text-secondary);
 }
 
@@ -506,7 +450,7 @@ body::after {
   width: min(58vmin, 460px);
   height: min(58vmin, 460px);
   border: 1px solid var(--border-faint);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   pointer-events: none;
 }
 
@@ -535,7 +479,7 @@ body::after {
 .empty-state__icon {
   width: 38px;
   height: 38px;
-  color: var(--accent);
+  color: var(--accent-fg);
   opacity: 0.65;
 }
 
@@ -543,7 +487,7 @@ body::after {
   font-family: var(--font-display);
   font-size: calc(var(--fs-lg) + 5px);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
 }
 
 .empty-state__actions { margin: 6px 0 2px; }
@@ -556,7 +500,7 @@ body::after {
 
 .pulse-tile:hover {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow: 0 8px 20px -12px var(--accent-faint);
+  box-shadow: var(--shadow-soft);
 }
 
 .pulse-tile__num { font-family: var(--font-display); font-weight: 600; }
@@ -564,12 +508,16 @@ body::after {
 /* ---------------- 按钮与输入：纸张压印感 ---------------- */
 .btn {
   border-radius: var(--radius-md);
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease,
-              transform 0.16s ease, box-shadow 0.16s ease;
+  transition: background-color var(--dur-2) var(--ease-out),
+              border-color var(--dur-2) var(--ease-out),
+              color var(--dur-2) var(--ease-out),
+              transform var(--dur-1) var(--ease-out),
+              box-shadow var(--dur-2) var(--ease-out);
 }
 
 .btn:hover { transform: translateY(-0.5px); }
-.btn:active { transform: translateY(0); }
+/* 按压时轻微缩小 */
+.btn:active { transform: scale(0.98); }
 
 .btn--primary {
   background: var(--gradient-accent);
@@ -595,11 +543,7 @@ body::after {
 }
 
 .overlay__panel,
-.dialog,
-.ctx-menu,
-.link-card,
-.ribbon-tip,
-.toast {
+.ribbon-tip {
   background: var(--glass-bg);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.05);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.05);
@@ -614,7 +558,7 @@ body::after {
 .overlay__input {
   font-family: var(--font-display);
   font-size: calc(var(--fs-md) + 1px);
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
 }
 
 .result-item--active {
@@ -622,22 +566,13 @@ body::after {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-/* Toast：底部信封 */
-.toasts { bottom: 46px; right: 20px; }
-.toast {
-  border-radius: var(--radius-md);
-  padding: 9px 15px 9px 30px;
-  box-shadow: 0 16px 40px -18px rgba(0, 0, 0, 0.5);
-}
-.toast::before { left: 14px; top: 15px; }
-
 /* ---------------- 状态栏：发丝线 ---------------- */
 .statusbar {
   height: calc(var(--font-ui) + 14px);
   padding: 0 14px;
   background: color-mix(in srgb, var(--bg-alt) 40%, transparent);
   border-top: 1px solid var(--border-faint);
-  letter-spacing: 0.015em;
+  letter-spacing: 0;
 }
 
 /* ---------------- 查看器：纸面承托 ---------------- */
@@ -665,6 +600,8 @@ body::after {
   body::before { animation: none; }
   .panel-view, .tab, .btn, .ribbon__btn { animation: none; transition: none; }
   .btn:hover, .ribbon__btn:hover { transform: none; }
+  .btn:active { transform: none; }
+  .titlebar__vault { transition: none; }
 }
 
 /* ---------------- CodeMirror 语法色跟随皮肤 ---------------- */
@@ -672,8 +609,7 @@ body::after {
 .cm-s-kwey.cm-link { color: var(--accent-2); }
 
 /* ---------------- 皮肤气质差异（只做增量，不推翻基础层） ---------------- */
-/* 石墨：更克制——品牌点改圆点，标题下划线收细 */
-html[data-skin="slate"] .titlebar__brand::before { border-radius: 50%; transform: none; }
+/* 石墨：更克制——标题下划线收细 */
 html[data-skin="slate"] .note-title::after { width: 24px; height: 1px; }
 html[data-skin="slate"] .tab--active::before { height: 1px; }
 

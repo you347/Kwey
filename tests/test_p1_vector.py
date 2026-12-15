@@ -360,7 +360,7 @@ class TestChromaBackend:
         finally:
             backend.close()
 
-    def test_settings_enabled_wiring(self, vault_dir):
+    def test_settings_enabled_wiring(self, vault_dir, auth_overrides):
         """settings.json 开启 vector（model=hashing）→ Indexer 按可用后端自动接线。"""
         from fastapi.testclient import TestClient
 
@@ -378,7 +378,7 @@ class TestChromaBackend:
             indexer = deps.require_indexer()
             assert indexer.vector.name == expected
             assert indexer.vector.count() == 3
-            with TestClient(create_app()) as c:
+            with TestClient(auth_overrides(create_app())) as c:
                 data = _search(c, "会议", "hybrid")
                 assert data["vector"]["backend"] == expected
                 assert any(h["path"] == "notes/工作/会议记录.md" for h in data["hits"])

@@ -4,7 +4,8 @@
 import { api } from './api.js';
 import { state, on, emit } from './state.js';
 import { saveSettings } from './settings/index.js';
-import { $, $all, escapeHtml, toast } from './utils.js';
+import { $, $all, escapeHtml, toast, placeBeside } from './utils.js';
+import { initTabOverflow } from './taboverflow.js';
 
 const LEFT_PANELS = ['files', 'vaults', 'search', 'tags', 'bookmarks', 'recent', 'outline', 'trash'];
 const RIGHT_PANELS = ['backlinks', 'graph', 'chat'];
@@ -14,6 +15,15 @@ let active = { left: 'files', right: 'backlinks' };
 let initialized = false;
 
 /* ------------------------------------------------------------------ 初始化 */
+/** 把中心区高度写到 .center 的 --center-h，供属性区限高等按「中心区高度」计算的规则使用。 */
+function trackCenterHeight() {
+  const center = $('.center');
+  if (!center || typeof ResizeObserver === 'undefined') return;
+  const apply = () => center.style.setProperty('--center-h', `${Math.round(center.getBoundingClientRect().height)}px`);
+  new ResizeObserver(apply).observe(center);
+  apply();
+}
+
 export function initShell() {
   if (initialized) return;
   initialized = true;
@@ -40,8 +50,14 @@ export function initShell() {
   bindResizer($('#left-resizer'), 'left');
   bindResizer($('#right-resizer'), 'right');
   bindPanelSearch();
+  trackCenterHeight();
+  watchRightbar();
   initRibbonTips();
   decorateRibbon();
+
+  // 左右标签栏放不下的标签收进「更多」菜单；溢出后标签栏不再滚动
+  initTabOverflow($('#left-tabs'));
+  initTabOverflow($('#right-tabs'));
 
   $all('.panel-tabs').forEach((tabs) => {
     tabs.addEventListener('scroll', syncTabsOverflow, { passive: true });
@@ -83,20 +99,8 @@ function initRibbonTips() {
     tip.setAttribute('aria-hidden', 'true');
   };
 
-  const place = (btn) => {
-    const rect = btn.getBoundingClientRect();
-    const box = tip.getBoundingClientRect();
-    const pad = 8;
-    let left = rect.right + pad;
-    let top = rect.top + (rect.height - box.height) / 2;
-    if (left + box.width > window.innerWidth - pad) {
-      left = rect.left - box.width - pad;
-    }
-    left = Math.max(pad, Math.min(left, window.innerWidth - box.width - pad));
-    top = Math.max(pad, Math.min(top, window.innerHeight - box.height - pad));
-    tip.style.left = `${Math.round(left)}px`;
-    tip.style.top = `${Math.round(top)}px`;
-  };
+  // 优先贴在按钮右侧并与按钮垂直居中；右侧放不下就翻到左侧，上下也被挡住时改到按钮的上方或下方
+  const place = (btn) => placeBeside(tip, btn, { side: 'right', align: 'center', gap: 8, pad: 8 });
 
   const show = (btn) => {
     if (!btn) return;
@@ -200,7 +204,7 @@ export function activatePanel(side, name, persist = true) {
   bar.querySelectorAll('.panel-view').forEach((view) => {
     view.classList.toggle('hidden', view.dataset.panel !== name);
   });
-  tabs.querySelectorAll('button').forEach((btn) => {
+  tabs.querySelectorAll('button[data-panel]').forEach((btn) => {
     const on = btn.dataset.panel === name;
     btn.classList.toggle('panel-tab--active', on);
     btn.setAttribute('aria-selected', String(on));
@@ -359,6 +363,59 @@ export function toggleFocusMode() {
   }
   syncCollapseButtons();
   emit('focus-mode-changed', { on: !!focusSnapshot });
+}
+
+/* ------------------------------------------------------------------ 分屏时自动收起右栏 */
+let splitActive = false;          // 当前是否处于「分屏」编辑模式且编辑区正在显示
+let splitAutoCollapsed = false;   // 右栏是否因进入分屏而自动收起；离开分屏时据此恢复
+const SPLIT_KEEP_OPEN_KEY = 'kwey.split.keepRightbar';
+let splitKeepOpen = false;        // 本次使用内用户在分屏下手动重新展开过：之后不再自动收起
+let rightbarWasCollapsed = null;  // 上一次看到的右栏折叠状态，用来识别「用户展开」这一变化
+
+/** 统一的侧栏折叠入口：改类名并同步功能区按钮的激活态。 */
+export function setSideCollapsed(side, collapsed) {
+  const bar = $(side === 'left' ? '#sidebar' : '#rightbar');
+  if (!bar) return;
+  bar.classList.toggle('collapsed', collapsed);
+  if (side === 'right') rightbarWasCollapsed = bar.classList.contains('collapsed');
+  syncCollapseButtons();
+}
+
+/**
+ * 进入 / 离开「分屏」（源码与预览并排）编辑模式时由 app.js 调用：
+ * 进入时自动收起右栏，给预览留出宽度；离开时恢复进入前的展开状态。
+ * 进入前右栏本就是收起的，离开时保持收起。用户在分屏下手动重新展开后，本次使用内不再自动收起。
+ */
+export function syncRightbarForSplit(inSplit) {
+  splitActive = !!inSplit;
+  const rightbar = $('#rightbar');
+  if (!rightbar) return;
+  if (splitActive) {
+    if (splitKeepOpen || splitAutoCollapsed || rightbar.classList.contains('collapsed')) return;
+    splitAutoCollapsed = true;
+    setSideCollapsed('right', true);
+  } else if (splitAutoCollapsed) {
+    splitAutoCollapsed = false;
+    setSideCollapsed('right', false);
+  }
+}
+
+/** 监听右栏折叠状态：用户在分屏下把它重新展开（不论从哪个入口）就记住，之后不再自动收起。 */
+function watchRightbar() {
+  const rightbar = $('#rightbar');
+  if (!rightbar) return;
+  rightbarWasCollapsed = rightbar.classList.contains('collapsed');
+  try { splitKeepOpen = sessionStorage.getItem(SPLIT_KEEP_OPEN_KEY) === '1'; } catch { /* 存储不可用时只在本次页面内有效 */ }
+  new MutationObserver(() => {
+    const collapsed = rightbar.classList.contains('collapsed');
+    const expanded = rightbarWasCollapsed === true && !collapsed;
+    rightbarWasCollapsed = collapsed;
+    if (expanded && splitActive) {
+      splitKeepOpen = true;
+      splitAutoCollapsed = false;
+      try { sessionStorage.setItem(SPLIT_KEEP_OPEN_KEY, '1'); } catch { /* 同上 */ }
+    }
+  }).observe(rightbar, { attributes: true, attributeFilter: ['class'] });
 }
 
 function syncCollapseButtons() {

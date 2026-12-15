@@ -1,6 +1,6 @@
 /* 只读预览：txt/csv/docx/xlsx/xls/pdf/图片 在编辑区上方以查看器呈现，不进入编辑态。 */
 
-import { api, reportError } from './api.js';
+import { api, reportError, fetchAuthedBlobUrl } from './api.js';
 import { emit } from './state.js';
 import { $, basename, toast } from './utils.js';
 import { openDocxEditor } from './docxedit.js';
@@ -56,8 +56,13 @@ function renderImage(body, src, name, data, path, onChanged) {
 
   const img = document.createElement('img');
   img.className = 'file-viewer__image is-fit';
-  img.src = src;
   img.alt = name;
+  // 图片预览接口同样要求令牌：用带令牌的 fetch 取回后转成 object URL
+  fetchAuthedBlobUrl(src).then((url) => {
+    if (!img.isConnected) { URL.revokeObjectURL(url); return; }
+    img.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+    img.src = url;
+  }).catch(() => { /* 加载失败时保留空图，查看器自身已有错误提示链路 */ });
   const view = { mode: 'fit', scale: 1, nw: Number(data.width) || 0, nh: Number(data.height) || 0 };
 
   function currentScale() {

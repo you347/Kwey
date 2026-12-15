@@ -17,6 +17,12 @@ innerHTML 越加越多且新加的插值忘了转义。本脚本把两者变成�
    dynamic（变量右值，来源需后端保证）/ review（含插值且看不到转义函数）。
 3. 与 ``tools/frontend-baseline.json`` 对比：每文件 sink 数不得增长、不得出现
    新的 review 项（数量下降视为收口成功）；``document.write`` 一律禁止。
+4. 自有模块里每个以 ``/api/`` 开头的字符串（含模板字面量的静态前缀）都必须对应
+   后端的一条路由。路由表由 ``app/`` 下的 ``APIRouter(prefix=...)`` 与装饰器静态
+   提取，不导入应用；提取是否完整由 tests/test_frontend_lint.py 与真实应用比对。
+5. 样式令牌棘轮：``static/css/themes.css`` 之外，每个样式表的「小于 12px 的写死字号
+   / 写死的动画时长 / 写死的色值」三项计数不得高于基线（下降视为收口成功）；
+   基线里没有的样式表（新文件）三项都必须为 0。只做计数，不改写样式。
 """
 
 from __future__ import annotations
@@ -39,6 +45,17 @@ VENDOR_PARTS = {"leibox"}
 ASSIGN_RE = re.compile(r"\.(innerHTML|outerHTML)\s*=\s*")
 OTHER_SINK_RE = re.compile(r"insertAdjacentHTML\s*\(|document\.write\s*\(")
 ESCAPERS = ("escapeHtml", "escapeText", "escapeAttr", "sanitize", "bleach", "icon(", "data.html", "res.html")
+
+API_DIR = ROOT / "app"
+ROUTER_DEF_RE = re.compile(r"\b(\w+)\s*=\s*APIRouter\(([^)]*)\)", re.S)
+ROUTER_PREFIX_RE = re.compile(r"""prefix\s*=\s*["']([^"']*)["']""")
+JS_API_RE = re.compile(r"""(["'`])(/api/[^"'`\s]*)\1""")
+CSS_DIR = ROOT / "static" / "css"
+CSS_TOKEN_FILE = "themes.css"
+CSS_DECL_RE = re.compile(r"(?:^|[;{])\s*(font|font-size|transition|animation|[\w-]*-(?:transition|animation)(?:-duration|-delay)?)\s*:\s*([^;}]+)")
+CSS_PX_RE = re.compile(r"^(\d*\.?\d+)px(?:/|$)")
+CSS_TIME_RE = re.compile(r"(?<![\w.])(\d*\.?\d+)(ms|s)\b")
+CSS_COLOR_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\(\s*[\d.]+")
 
 
 def js_files():
@@ -121,6 +138,98 @@ def check_syntax(path: Path, src: str):
     return proc.returncode, (proc.stderr or "").strip()
 
 
+def css_strip_comments(src: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+
+
+def css_counts(src: str) -> dict:
+    """一张样式表里三类写死值的计数：小于 12px 的字号、动画时长、色值。"""
+    counts = {"tiny_font": 0, "duration": 0, "color": 0}
+    text = css_strip_comments(src)
+    for m in CSS_DECL_RE.finditer(text):
+        prop, value = m.group(1), m.group(2)
+        if prop in ("font", "font-size"):
+            # 只认「纯字面量」：calc()、clamp()、var() 里的 px 不算写死字号
+            tokens = value.split() if prop == "font" else [value.strip()]
+            for token in tokens:
+                px = CSS_PX_RE.match(token)
+                if px and float(px.group(1)) < 12:
+                    counts["tiny_font"] += 1
+        else:
+            counts["duration"] += sum(1 for t in CSS_TIME_RE.finditer(value) if float(t.group(1)) > 0)
+    counts["color"] = len(CSS_COLOR_RE.findall(text))
+    return counts
+
+
+def css_state():
+    """各样式表的三类计数；令牌文件本身除外。"""
+    return {
+        path.relative_to(ROOT).as_posix(): css_counts(path.read_text(encoding="utf-8", errors="replace"))
+        for path in sorted(CSS_DIR.rglob("*.css"))
+        if path.name != CSS_TOKEN_FILE
+    }
+
+
+def css_regressions(state: dict, baseline: dict) -> list:
+    errors = []
+    labels = {"tiny_font": "小于 12px 的写死字号", "duration": "写死的动画时长", "color": "写死的色值"}
+    for rel, counts in state.items():
+        old = baseline.get(rel, {})
+        for key, label in labels.items():
+            before = old.get(key, 0)
+            if counts[key] > before:
+                errors.append(f"{label}增长 {rel}（{key}）: {before} → {counts[key]}")
+    return errors
+
+
+def api_routes():
+    """后端 /api 路由集合：按文件把 ``APIRouter(prefix=...)`` 与同名装饰器拼起来。"""
+    routes = set()
+    for path in sorted(API_DIR.rglob("*.py")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for router in ROUTER_DEF_RE.finditer(text):
+            name, body = router.group(1), router.group(2)
+            prefix = ROUTER_PREFIX_RE.search(body)
+            base = (prefix.group(1) if prefix else "").rstrip("/")
+            decorator = re.compile(r"@" + re.escape(name) + r"\.(?:get|post|put|delete|patch)\(\s*[\"']([^\"']*)[\"']")
+            for route in decorator.finditer(text):
+                full = (base + route.group(1)).rstrip("/")
+                if full.startswith("/api/"):
+                    routes.add(full)
+    return routes
+
+
+def api_literals(files):
+    """自有模块里以 /api/ 开头的字符串：``(文件, 行号, 原文)``。"""
+    found = []
+    for path in files:
+        src = path.read_text(encoding="utf-8", errors="replace")
+        rel = path.relative_to(ROOT).as_posix()
+        for m in JS_API_RE.finditer(src):
+            found.append((rel, src.count("\n", 0, m.start()) + 1, m.group(2)))
+    return found
+
+
+def unknown_api_paths(literals, routes):
+    """返回界面上引用、但后端没有声明的接口路径。
+
+    完整字面量按整条路径匹配（路由里的 ``{参数}`` 匹配任意一段）；没有整条匹配时，
+    只要存在以它为前缀的路由也接受（对应「基础路径 + 拼接」的写法）。带 ``${}``、
+    查询串或以 ``/`` 结尾的只取静态前缀，按前缀匹配。
+    """
+    patterns = [
+        re.compile("^" + "/".join("[^/]+" if seg.startswith("{") else re.escape(seg) for seg in r.split("/")) + "$")
+        for r in routes
+    ]
+    unknown = []
+    for rel, line, raw in literals:
+        text = raw.split("${", 1)[0].split("?", 1)[0].split("#", 1)[0].rstrip("/")
+        ok = any(p.match(text) for p in patterns) or any(r.startswith(text + "/") for r in routes)
+        if not ok:
+            unknown.append(f"{rel}:{line} {raw}")
+    return unknown
+
+
 def build_state(files):
     syntax_errors = []
     sinks = []
@@ -160,6 +269,7 @@ def build_state(files):
         "per_file": per_file,
         "review_keys": review_keys,
         "syntax_files": len(files),
+        "css": css_state(),
     }, syntax_errors, node_missing, sinks, forbidden
 
 
@@ -188,6 +298,11 @@ def main() -> int:
     if forbidden:
         errors.append(f"禁用 document.write：{forbidden}")
 
+    literals = api_literals(files)
+    unknown_paths = unknown_api_paths(literals, api_routes())
+    for item in unknown_paths:
+        errors.append(f"界面引用了不存在的接口 {item}")
+
     if not BASELINE.is_file():
         errors.append("缺少 tools/frontend-baseline.json，请先跑 --update-baseline")
     else:
@@ -203,13 +318,20 @@ def main() -> int:
                 for s in sinks
             }
             errors.append("新增未确认的插值 sink：" + ", ".join(loc.get(k, k) for k in new_reviews[:12]))
+        errors.extend(css_regressions(state["css"], baseline.get("css", {})))
 
     kinds = {}
     for s in sinks:
         kinds[s["kind"]] = kinds.get(s["kind"], 0) + 1
+    css_total = {
+        key: sum(counts[key] for counts in state["css"].values())
+        for key in ("tiny_font", "duration", "color")
+    }
     print(
         f"前端静态检查：{len(files)} 个 ES module，{state['total_sinks']} 处 DOM sink "
-        f"（{', '.join(f'{k}={v}' for k, v in sorted(kinds.items()))}）"
+        f"（{', '.join(f'{k}={v}' for k, v in sorted(kinds.items()))}），"
+        f"{len(literals)} 处接口路径；样式表 {len(state['css'])} 张，"
+        f"写死的小字号 {css_total['tiny_font']}、动画时长 {css_total['duration']}、色值 {css_total['color']}"
     )
     if args.report:
         for s in sinks:
@@ -220,7 +342,7 @@ def main() -> int:
         for e in errors:
             print("  - " + e, file=sys.stderr)
         return 1
-    print("检查通过：语法无误、sink 未增长、无新增未确认插值")
+    print("检查通过：语法无误、sink 未增长、无新增未确认插值、接口路径均有对应路由")
     rc = 0
     if args.e2e:
         sys.stdout.flush()  # 子进程直接继承 stdout，先冲掉缓冲保证输出顺序

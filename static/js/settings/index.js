@@ -26,7 +26,6 @@ export function initSettings() {
   renderAll();
 
   $('#btn-settings')?.addEventListener('click', () => { openSettings(); });
-  $('#btn-open-vault')?.addEventListener('click', () => { openSettings({ group: 'files' }); });
   bindFolderPicker('settings-vault-pick', 'settings-vault-path');
   $('#settings-page').addEventListener('keydown', onPageKeydown);
   bindAppearance();
@@ -35,12 +34,14 @@ export function initSettings() {
   ensureThemeToggle();
 }
 
-/** 打开设置：固定从「常规」进入（命令面板 / 工具栏行为一致），并拉一次最新设置。 */
+/** 打开设置：进入指定分组（默认「常规」），可再滚动到其中的某个控件（anchor 为元素 id），并拉一次最新设置。 */
 export async function openSettings(opts = {}) {
   const page = $('#settings-page');
   if (!page) return;
   cancelClosing(page);
   page.classList.remove('hidden');
+  // 焦点移入设置页（tabindex=-1）：打开后按 Esc 由页面上的按键监听关闭
+  if (!page.contains(document.activeElement)) page.focus({ preventScroll: true });
   setGroup(opts.group || 'general');
   try {
     state.settings = await api.get('/api/settings');
@@ -51,6 +52,20 @@ export async function openSettings(opts = {}) {
   ensureThemeToggle();
   refreshVaultInfo();
   refreshSections();
+  // 各分组内容刷新完再滚动，位置不会被随后填充的状态行带偏
+  revealAnchor(opts.anchor);
+}
+
+/** 滚动到当前分组里的某个控件（如快捷键列表）；减少动效时直接跳转。 */
+function revealAnchor(anchor) {
+  if (!anchor) return;
+  requestAnimationFrame(() => {
+    const el = document.getElementById(anchor);
+    if (!el) return;
+    const reduced = typeof matchMedia === 'function'
+      && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+  });
 }
 
 let closingTimer = null;
@@ -180,9 +195,7 @@ const HANDLERS = {
 
   'goto.hotkeys': () => {
     setGroup('general');
-    requestAnimationFrame(() => {
-      $('#hotkeys-list')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
+    revealAnchor('hotkeys-list');
   },
 
   'compile.open': () => {

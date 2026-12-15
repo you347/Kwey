@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import yaml
 from frontmatter import loads as fm_loads
@@ -65,13 +65,24 @@ def update_fields(metadata: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str
     return result
 
 
-def normalize_frontmatter_for_write(metadata: Dict[str, Any], is_new: bool) -> Dict[str, Any]:
-    """写入前规范化：自动补/刷新 created / updated（ISO 8601 本地时间带偏移）。"""
+def normalize_frontmatter_for_write(
+    metadata: Dict[str, Any],
+    is_new: bool,
+    *,
+    previous: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """写入前规范化：自动补/刷新 created / updated（ISO 8601 本地时间带偏移）。
+
+    更新已有笔记时用 ``previous`` 传入磁盘上的原属性块：新属性块缺少 ``created``
+    就沿用原值，调用方只传部分属性时不会丢失创建时间；``updated`` 始终刷新。
+    """
     from datetime import datetime
 
     result = dict(metadata)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     if is_new:
         result.setdefault("created", now)
+    elif "created" not in result and previous is not None and "created" in previous:
+        result["created"] = previous["created"]
     result["updated"] = now
     return result

@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -134,23 +134,17 @@ def _num(value: object, default: float) -> float:
         return default
 
 
-def _passes_filters(db: IndexDatabase, path: str, parsed: Dict) -> bool:
-    """向量/图候选套用与 FTS 相同的 path:/tag:/file: 过滤（含笔记存在性校验）。"""
-    pp = parsed.get("path")
-    if pp and not path.startswith(str(pp).rstrip("/") + "/"):
-        return False
-    note = db.get_note(path)
-    if note is None:  # 向量库残留的已删除笔记
-        return False
-    tag = parsed.get("tag")
-    if tag and tag not in db.tags_of_note(path):
-        return False
-    fp = parsed.get("file")
-    if fp:
-        fpl = str(fp).lower()
-        if fpl not in note["title"].lower() and fpl not in path.lower():
-            return False
-    return True
+def _allowed_paths(db: IndexDatabase, parsed: Dict) -> Set[str]:
+    """向量/图候选的准入集合：与 FTS 同一套 path:/tag:/file: 过滤（含笔记存在性校验）。
+
+    走索引的 SQL 过滤而不是在 Python 里重写一遍，hybrid 才不会在大小写、
+    半截目录名、file: 通配符这些地方与 mode=fts 得到不同的结果集。
+    """
+    return db.paths_matching(
+        path_prefix=parsed.get("path"),
+        tag=parsed.get("tag"),
+        file_pattern=parsed.get("file"),
+    )
 
 
 def _rrf_fuse(
@@ -198,11 +192,13 @@ def _hybrid_search(
     except Exception:  # noqa: BLE001 —— 运行期向量失败本轮降级，不 500
         logger.exception("向量检索失败，本轮降级为 FTS+链接图")
         vec_hits = []
+    # 没有过滤条件时为 None：候选不必逐条查库
+    allowed = _allowed_paths(db, parsed) if (parsed["path"] or parsed["tag"] or parsed["file"]) else None
     vec_rank: Dict[str, int] = {}
     chunk_by_path: Dict[str, ChunkHit] = {}
     for note_hit in vec_hits:
         path = note_hit.path
-        if path in vec_rank or not _passes_filters(db, path, parsed):
+        if path in vec_rank or (allowed is not None and path not in allowed):
             continue
         vec_rank[path] = len(vec_rank) + 1
         if note_hit.chunk is not None:
@@ -217,7 +213,7 @@ def _hybrid_search(
         seeds = sorted(base, key=lambda p: (-base[p], p))[:GRAPH_SEEDS]
         for seed in seeds:
             for nb in sorted(graph.out_links_of(seed) | graph.backlinks(seed)):
-                if nb in graph_rank or not _passes_filters(db, nb, parsed):
+                if nb in graph_rank or (allowed is not None and nb not in allowed):
                     continue
                 graph_rank[nb] = len(graph_rank) + 1
                 if len(graph_rank) >= cand:

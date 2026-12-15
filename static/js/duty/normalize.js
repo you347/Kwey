@@ -36,6 +36,7 @@ export function normalizeDuty(d) {
     id: str(d && d.id),
     recipe: str(d && d.recipe) || 'unknown',
     enabled: !!(d && d.enabled),
+    everEnabled: !!(d && (d.ever_enabled ?? d.everEnabled)),
     scope: typeof (d && d.scope) === 'string' ? d.scope : str(d && d.scope && d.scope.path),
     scopeRequired: d && d.scope_required === true
       ? true

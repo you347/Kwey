@@ -1,5 +1,8 @@
-/* 知识脉冲：空态驾驶舱。今日字数 / 连续天数 / 孤儿 / 断链 四统计块 + Agent 最近活动。
-   数据来自 GET /api/pulse；孤儿/断链明细点击时懒加载 /api/graph/full 前端推导。 */
+/* 知识脉冲：空态驾驶舱。今日字数 / 连续天数 / 孤儿 / 断链 四统计块（数字滚动到最新值）+ Agent 最近活动，
+   以及统计块下方的图表：近 12 周的逐日热力图与迷你趋势线（GET /api/pulse 的 data.daily，
+   接口没有这个字段时整块不显示）、已连接 / 孤儿笔记占比圆环。
+   图表部分全部用 createElement / SVG 命名空间创建，不经过 innerHTML。
+   孤儿/断链明细点击时懒加载 /api/graph/full 前端推导。 */
 
 import { api, reportError } from './api.js';
 import { on, emit } from './state.js';
@@ -19,6 +22,39 @@ let listEl = null;
 let listTitleEl = null;
 let loading = false;
 let lastData = null;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const COUNT_MS = 600;    // 统计数字滚动的时长
+const HEAT_WEEKS = 12;   // 热力图显示的周数
+const HEAT_CELL = 10;    // 热力图格子边长（px）
+const HEAT_GAP = 2;      // 热力图格子间距（px）
+const RING_SIZE = 48;    // 双链连接圆环的直径（px）
+const RING_RADIUS = 19;  // 圆环半径（px）
+const HEAT_COLORS = [    // 当天写作量从无到多的五档
+  'color-mix(in srgb, var(--text) 8%, transparent)',
+  'color-mix(in srgb, var(--accent) 30%, transparent)',
+  'color-mix(in srgb, var(--accent) 55%, transparent)',
+  'color-mix(in srgb, var(--accent) 80%, transparent)',
+  'var(--accent)',
+];
+const shownValues = {};  // 各统计块当前显示的数字：再次渲染时从这里滚到新值
+
+const prefersReduced = () =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function makeSvg(tag, attrs, parent) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const key of Object.keys(attrs)) node.setAttribute(key, attrs[key]);
+  if (parent) parent.appendChild(node);
+  return node;
+}
 
 export function initPulse() {
   if (initialized) return;
@@ -117,6 +153,175 @@ function render(d) {
     </div>
     <div class="pulse__tiles">${tilesHtml}</div>
     ${agentHtml}`;
+
+  countTiles(tiles);
+  mountInsights(d);
+}
+
+/** 四个统计数字滚动到最新值；减少动效或数值没有变化时直接显示最终值。 */
+function countTiles(tiles) {
+  const nums = rootEl.querySelectorAll('.pulse-tile__num');
+  tiles.forEach((t, i) => {
+    const el = nums[i];
+    if (!el) return;
+    const to = Number(t.num) || 0;
+    const seen = Object.prototype.hasOwnProperty.call(shownValues, t.act);
+    const from = seen ? shownValues[t.act] : 0;
+    shownValues[t.act] = to;
+    // 数字滚动过程中读屏不应读出中间值：固定的无障碍名称跟随最终值
+    const tile = el.closest('.pulse-tile');
+    if (tile) tile.setAttribute('aria-label', `${t.label} ${to}`);
+    if (prefersReduced() || from === to) {
+      el.textContent = String(to);
+      return;
+    }
+    el.textContent = String(from); // 滚动从起点开始，不先闪一下最终值
+    const start = performance.now();
+    const frame = (now) => {
+      if (!el.isConnected) return; // 统计区已被重新渲染
+      const p = Math.min(1, Math.max(0, (now - start) / COUNT_MS)); // 第一帧的时间戳可能早于起始时刻
+      el.textContent = String(Math.round(from + (to - from) * (1 - (1 - p) ** 3)));
+      if (p < 1) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
+/** 统计块下方的一张图表卡片：写作活动（接口没有 daily 时这部分不显示）与双链连接占比圆环。 */
+function mountInsights(d) {
+  const tilesBox = rootEl.querySelector('.pulse__tiles');
+  if (!tilesBox) return;
+  const row = make('div', 'pulse__insights');
+  const card = make('div', 'pulse-card');
+  const daily = normalizeDaily(d.daily);
+  if (daily) {
+    const total = daily.reduce((sum, x) => sum + x.words, 0);
+    const head = make('div', 'pulse-card__head');
+    head.append(
+      make('span', 'pulse-card__title', `最近 ${HEAT_WEEKS} 周`),
+      // 不写「日均」：按 84 天平均，写得少的时候会显示成「日均 0 字」
+      make('span', 'pulse-card__meta', total ? `共 ${total} 字 · ${daily.filter((x) => x.words > 0).length} 天有写作` : '这段时间还没有写作记录'),
+    );
+    const chart = make('div', 'pulse-chart-row');
+    chart.appendChild(buildHeatmap(daily));
+    // 这段时间一个字都没写时没有可画的趋势线，只留热力图
+    const trend = buildTrend(daily);
+    if (trend) chart.appendChild(trend);
+    card.append(head, chart);
+  }
+  const body = card.querySelector('.pulse-chart-row');
+  (body || card).appendChild(buildLinkRing(d));
+  row.appendChild(card);
+  tilesBox.after(row);
+}
+
+/** 逐日写作量：只保留最近 12 周，字数不是正数的按 0 计。 */
+function normalizeDaily(raw) {
+  if (!Array.isArray(raw) || !raw.length) return null;
+  return raw.slice(-HEAT_WEEKS * 7).map((item) => {
+    const words = Number(item && item.words);
+    return {
+      date: item && typeof item.date === 'string' ? item.date : '',
+      words: Number.isFinite(words) && words > 0 ? Math.floor(words) : 0,
+    };
+  });
+}
+
+/** 逐日热力图：一列一周、一行一个星期几（周一在最上），深浅表示当天字数相对最高日的比例。 */
+function buildHeatmap(days) {
+  const step = HEAT_CELL + HEAT_GAP;
+  const svg = makeSvg('svg', {
+    class: 'pulse-heat',
+    width: HEAT_WEEKS * step - HEAT_GAP,
+    height: 7 * step - HEAT_GAP,
+    role: 'img',
+    'aria-label': `最近 ${HEAT_WEEKS} 周每天的写作量`,
+  });
+  const max = days.reduce((m, x) => Math.max(m, x.words), 0);
+  // 从最后一天往前排：先定位它在最后一列的哪一行（周日的 getDay() 是 0）
+  const lastDate = new Date(`${days[days.length - 1].date}T00:00:00`);
+  let col = HEAT_WEEKS - 1;
+  let row = Number.isNaN(lastDate.getTime()) ? 6 : (lastDate.getDay() + 6) % 7;
+  for (let i = days.length - 1; i >= 0; i -= 1) {
+    const { date, words } = days[i];
+    const level = words > 0 && max > 0 ? Math.max(1, Math.ceil((words / max) * 4)) : 0;
+    const rect = makeSvg('rect', { x: col * step, y: row * step, width: HEAT_CELL, height: HEAT_CELL, rx: 2 }, svg);
+    rect.style.fill = HEAT_COLORS[level];
+    makeSvg('title', {}, rect).textContent = `${date} · ${words} 字`;
+    row -= 1;
+    if (row < 0) {
+      row = 6;
+      col -= 1;
+    }
+  }
+  return svg;
+}
+
+/** 迷你趋势线（与热力图等高）：细线是逐日字数，粗线是 7 日均值。 */
+function buildTrend(days) {
+  const W = 300;
+  const H = 7 * (HEAT_CELL + HEAT_GAP) - HEAT_GAP;
+  const values = days.map((x) => x.words);
+  const max = Math.max(...values);
+  if (!max) return null;
+  const avg = values.map((_, i) => {
+    const window = values.slice(Math.max(0, i - 6), i + 1);
+    return window.reduce((sum, v) => sum + v, 0) / window.length;
+  });
+  const points = (list) => list
+    .map((v, i) => `${((i / Math.max(1, list.length - 1)) * W).toFixed(1)},${(H - 1 - (v / max) * (H - 2)).toFixed(1)}`)
+    .join(' ');
+  const svg = makeSvg('svg', {
+    class: 'pulse-trend', viewBox: `0 0 ${W} ${H}`, width: '100%', height: H,
+    preserveAspectRatio: 'none', role: 'img', 'aria-label': `逐日字数与 7 日均值，最高的一天 ${max} 字`,
+  });
+  makeSvg('polygon', { class: 'pulse-trend__area', points: `${points(avg)} ${W},${H} 0,${H}` }, svg);
+  makeSvg('polyline', { class: 'pulse-trend__daily', points: points(values) }, svg);
+  makeSvg('polyline', { class: 'pulse-trend__avg', points: points(avg) }, svg);
+  return svg;
+}
+
+/** 已连接 / 孤儿笔记占比圆环（圆环加图例）；点击打开孤儿笔记明细。 */
+function buildLinkRing(d) {
+  const notes = Number(d.note_count) || 0;
+  const orphans = Math.max(0, Math.min(Number(d.orphan_count) || 0, notes));
+  const linked = notes - orphans;
+  const size = RING_SIZE;
+  const circumference = 2 * Math.PI * RING_RADIUS;
+
+  const box = make('button', 'pulse-link');
+  box.type = 'button';
+  box.dataset.act = 'orphan';
+  box.title = '已连接：至少有一条双链（出链或反链）的笔记；点击查看孤儿笔记明细';
+
+  const ring = make('span', 'pulse-ring');
+  const svg = makeSvg('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': `已连接 ${linked} 篇，孤儿 ${orphans} 篇` }, ring);
+  makeSvg('circle', { class: 'pulse-ring__track', cx: size / 2, cy: size / 2, r: RING_RADIUS }, svg);
+  // 两段弧首尾相接：第二段用偏移量接到第一段之后
+  const linkedLen = notes ? (linked / notes) * circumference : 0;
+  const orphanLen = notes ? (orphans / notes) * circumference : 0;
+  const centre = `rotate(-90 ${size / 2} ${size / 2})`;
+  makeSvg('circle', {
+    class: 'pulse-ring__value', cx: size / 2, cy: size / 2, r: RING_RADIUS,
+    'stroke-dasharray': `${linkedLen.toFixed(2)} ${circumference.toFixed(2)}`, transform: centre,
+  }, svg);
+  makeSvg('circle', {
+    class: 'pulse-ring__orphan', cx: size / 2, cy: size / 2, r: RING_RADIUS,
+    'stroke-dasharray': `${orphanLen.toFixed(2)} ${circumference.toFixed(2)}`,
+    'stroke-dashoffset': (-linkedLen).toFixed(2), transform: centre,
+  }, svg);
+  ring.appendChild(make('span', 'pulse-ring__center', notes ? `${Math.round((linked / notes) * 100)}%` : '—'));
+
+  const legend = make('span', 'pulse-legend');
+  for (const [color, text] of [['var(--accent)', `已连接 ${linked} 篇`], ['var(--text-dim)', `孤儿 ${orphans} 篇`]]) {
+    const line = make('span');
+    const dot = make('i', 'pulse-legend__dot');
+    dot.style.background = color;
+    line.append(dot, document.createTextNode(text));
+    legend.appendChild(line);
+  }
+  box.append(ring, legend);
+  return box;
 }
 
 function relTime(ts) {

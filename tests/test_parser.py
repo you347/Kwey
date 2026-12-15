@@ -69,6 +69,22 @@ class TestFrontmatter:
         assert fm2["created"] == "旧值"
         assert "updated" in fm2
 
+    def test_normalize_inherits_created_from_previous(self):
+        """更新时新属性块缺少 created：沿用磁盘上的原值；updated 即便是旧值也照常刷新。"""
+        previous = {"created": "原来的创建时间", "title": "原标题"}
+        fm = normalize_frontmatter_for_write(
+            {"title": "新标题", "updated": "过期的时间戳"}, is_new=False, previous=previous
+        )
+        assert fm["created"] == "原来的创建时间"
+        assert fm["title"] == "新标题"
+        assert fm["updated"] != "过期的时间戳"
+        # 新属性块自带 created 时，以传入值为准
+        fm2 = normalize_frontmatter_for_write({"created": "新值"}, is_new=False, previous=previous)
+        assert fm2["created"] == "新值"
+        # 原属性块本身没有 created 时不凭空补造
+        fm3 = normalize_frontmatter_for_write({"title": "x"}, is_new=False, previous={"title": "x"})
+        assert "created" not in fm3
+
 
 class TestWikilink:
     def test_extract_basic(self):

@@ -100,6 +100,42 @@ def test_overview_seeds_three_disabled_duties(client):
     assert client.get("/api/duty").status_code == 401
 
 
+def test_overview_exposes_budget_and_model_for_confirmation_dialog(client, vault):
+    """值班面板在「启用值班」「手动试跑」前要向用户确认预算与将使用的模型。"""
+    from app.duty.recipes import DEFAULT_LIMITS
+    from app.duty.recipes import LIMIT_CEILINGS
+
+    headers = _headers(client)
+    data = client.get("/api/duty", headers=headers).json()["data"]
+
+    # 预算：每个值班对象自带 limits，键与上限固定
+    for definition in data["definitions"]:
+        assert definition["limits"] == DEFAULT_LIMITS
+        assert set(definition["limits"]) == set(LIMIT_CEILINGS) == {
+            "max_ops", "max_files", "max_note_chars", "max_model_calls",
+            "max_model_input_chars", "max_cost_cents",
+        }
+        # 新增的运行时段与「曾启用」字段也在概览里返回
+        for definition in data["definitions"]:
+            window = definition["schedule"].get("window")
+            assert isinstance(window, dict) and window.get("start") and window.get("end")
+            assert definition["ever_enabled"] is False
+    assert all(value >= 1 for value in DEFAULT_LIMITS.values())
+
+    # 模型：runtime_state.model 与 ai_ready；未配置 Provider 时为空串 / False
+    state = data["runtime_state"]
+    assert state["ai_ready"] is False and state["model"] == ""
+
+    configured = client.put(
+        "/api/agent/provider-config", headers=headers, json={"endpoint": "http://127.0.0.1:9/v1", "model": "m-test"}
+    )
+    assert configured.status_code == 200, configured.text
+    state = client.get("/api/duty", headers=headers).json()["data"]["runtime_state"]
+    assert state["ai_ready"] is True and state["model"] == "m-test"
+    provider = client.get("/api/agent/provider-config", headers=headers).json()["data"]
+    assert provider["model"] == "m-test" and provider["configured"] is True
+
+
 def test_put_definition_bumps_config_version_and_rejects_stale_version(client):
     headers = _headers(client)
     client.get("/api/duty", headers=headers)

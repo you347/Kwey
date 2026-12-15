@@ -6,6 +6,7 @@ import { emit } from './state.js';
 import { $, escapeHtml, setEmpty, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { showBusy } from './organize.js';
+import { attachAiChip } from './ai-chip.js';
 
 export const COMPILE_COMMAND_ID = 'compile.open';
 
@@ -31,6 +32,8 @@ export function initCompile() {
     if (e.target === overlay) closeCompile();
   });
   $('#btn-compile-preview').addEventListener('click', () => preview().catch(showError));
+  // 预演每次都会把 raw/ 笔记内容发给已配置的模型（未配置时后端直接拒绝）
+  attachAiChip($('#btn-compile-preview'), { note: '预演会把 raw/ 目录下的笔记内容发给模型，可能产生费用' });
   $('#btn-compile-health').addEventListener('click', () => refreshHealth().catch(showError));
   $('#btn-compile-apply').addEventListener('click', () => apply().catch(showError));
   document.addEventListener('keydown', (e) => {

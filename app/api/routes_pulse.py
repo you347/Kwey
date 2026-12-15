@@ -1,5 +1,8 @@
 """知识脉冲首页：GET /api/pulse 聚合今日字数/连续天数/孤儿/断链/Agent 活动。
 
+``data.daily`` 是最近 84 天（含今天）的逐日写作量 ``[{"date", "words"}, ...]``
+（日期升序），数据来自统一写路径累计的 ``.kwey/writing-stats.json``。
+
 A4 权限治理：需 **read** 级 token（guard.require_token）。
 """
 from datetime import date, datetime, timedelta
@@ -63,6 +66,8 @@ async def pulse(request: Request) -> Dict[str, Any]:
             "note_count": len(notes),
             "today_notes": [n["path"] for n in today_notes[:5]],
             "agent_recent": journal.recent(vault.paths.ensure_root(), 5),
+            # 最近 84 天（含今天）的逐日写作量，按日期升序，没有记录的日子为 0
+            "daily": vault.writing_stats.series(),
         },
         "message": "ok",
     }

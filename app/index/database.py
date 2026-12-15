@@ -14,7 +14,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from app.telemetry import log_event, record_lock_wait
 
@@ -547,6 +547,40 @@ class IndexDatabase:
         return [(r[0], r[1]) for r in rows]
 
     # ------------------------------------------------------------------ search
+    @staticmethod
+    def _filter_sql(
+        path_prefix: Optional[str], tag: Optional[str], file_pattern: Optional[str]
+    ) -> Tuple[List[str], Dict[str, object]]:
+        """path:/tag:/file: 过滤的 SQL 片段；全文检索与混合检索的候选过滤共用同一口径。"""
+        where: List[str] = []
+        params: Dict[str, object] = {}
+        if path_prefix:
+            where.append("n.path LIKE :pp")
+            params["pp"] = path_prefix.rstrip("/") + "/%"
+        if tag:
+            where.append("n.path IN (SELECT note_path FROM tags WHERE tag = :tag)")
+            params["tag"] = tag
+        if file_pattern:
+            where.append("(n.title LIKE :fp OR n.path LIKE :fp2)")
+            params["fp"] = f"%{file_pattern}%"
+            params["fp2"] = f"%{file_pattern}%"
+        return where, params
+
+    def paths_matching(
+        self,
+        path_prefix: Optional[str] = None,
+        tag: Optional[str] = None,
+        file_pattern: Optional[str] = None,
+    ) -> Set[str]:
+        """满足 path:/tag:/file: 过滤的全部笔记路径（不限条数，不含已删除的残留）。"""
+        where, params = self._filter_sql(path_prefix, tag, file_pattern)
+        sql = "SELECT n.path FROM notes n"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        with self._lock:
+            rows = self.conn.execute(sql, params).fetchall()
+        return {row[0] for row in rows}
+
     def search(
         self,
         terms: List[str],
@@ -567,20 +601,9 @@ class IndexDatabase:
             where.append("notes_fts MATCH :match")
             params["match"] = " ".join(terms)
 
-        if path_prefix:
-            where.append("n.path LIKE :pp")
-            params["pp"] = path_prefix.rstrip("/") + "/%"
-
-        if tag:
-            where.append(
-                "n.path IN (SELECT note_path FROM tags WHERE tag = :tag)"
-            )
-            params["tag"] = tag
-
-        if file_pattern:
-            where.append("(n.title LIKE :fp OR n.path LIKE :fp2)")
-            params["fp"] = f"%{file_pattern}%"
-            params["fp2"] = f"%{file_pattern}%"
+        filter_where, filter_params = self._filter_sql(path_prefix, tag, file_pattern)
+        where += filter_where
+        params.update(filter_params)
 
         where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 

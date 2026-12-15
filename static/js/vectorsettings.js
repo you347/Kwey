@@ -11,9 +11,11 @@ import { state } from './state.js';
 import { saveSettings } from './settings/index.js';
 import { $, toast } from './utils.js';
 import { askText } from './dialog.js';
+import { attachAiChip, syncAiChips } from './ai-chip.js';
 
 let initialized = false;
 let pollTimer = null;
+let vectorStatus = null;   // 最近一次 /api/vector/status
 
 function numOr(value, fallback) {
   const n = Number(value);
@@ -27,6 +29,13 @@ export function initVectorSettings() {
   $('#btn-vector-rebuild')?.addEventListener('click', rebuildVector);
   $('#btn-vector-download')?.addEventListener('click', downloadModel);
   $('#btn-vector-test')?.addEventListener('click', testSearch);
+  // 嵌入来源为 API 时，重建索引与语义试查会请求外部嵌入模型（本地模型 / 哈希词向量不请求）
+  const embedding = {
+    when: usesApiEmbedding,
+    note: '嵌入来源是 API：会把笔记内容发给已配置的模型服务生成向量，可能产生费用',
+  };
+  attachAiChip($('#btn-vector-rebuild'), embedding);
+  attachAiChip($('#btn-vector-test'), embedding);
   $('#btn-settings')?.addEventListener('click', () => { refresh().catch(reportError); });
   refresh().catch(reportError);
 }
@@ -55,7 +64,16 @@ async function refresh() {
   }
 }
 
+/** 当前是否走 API 嵌入：已保存的来源选了 API 并填了模型，或服务当前实际使用的就是 API 嵌入。 */
+function usesApiEmbedding() {
+  const saved = state.settings.vector || {};
+  const chosen = saved.embedder === 'api' && !!String(saved.api_model || '').trim();
+  return chosen || !!(vectorStatus && vectorStatus.backend === 'api');
+}
+
 function renderStatus(s) {
+  vectorStatus = s;
+  syncAiChips();
   const label = s.available ? `${s.backend} · ${s.count} 篇` : '不可用：hybrid 降级为纯 FTS';
   const statusEl = $('#vector-status');
   statusEl.textContent = `${s.enabled ? '已启用' : '未启用'} · ${label}`;

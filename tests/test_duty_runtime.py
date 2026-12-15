@@ -222,6 +222,37 @@ class TestDailyBrief:
         assert len(provider.calls) == 1
         assert "## 今日摘要" in result["proposal"]["ops"][0]["content"]
 
+    def test_model_cost_recorded_from_usage_and_pricing(self, duty_env, services, fake_provider):
+        vault = services.require_vault()
+        now = time.time()
+        vault.create_note("notes/今日.md", content="今天完成了定价讨论")
+        provider = fake_provider({"body": "## 今日摘要\n\n- 完成定价讨论"})
+        provider.last_usage = {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500}
+        provider.config["price_input_per_million"] = 2.0
+        provider.config["price_output_per_million"] = 4.0
+        runtime, store, _clock = duty_env(now=now, provider=provider, dirs={"daily": "daily"})
+        _define(store, "daily_brief", scope=("notes",))
+        result = runtime.run_once("daily_brief")
+        assert result["run"]["status"] == "awaiting_review"
+        usage = result["run"]["model_usage"]
+        assert usage["prompt_tokens"] == 1000 and usage["completion_tokens"] == 500
+        assert usage["cost"] == pytest.approx(1000 / 1e6 * 2.0 + 500 / 1e6 * 4.0)
+
+    def test_money_budget_exceeded_stops_run(self, duty_env, services, fake_provider):
+        vault = services.require_vault()
+        now = time.time()
+        vault.create_note("notes/今日.md", content="今天完成了定价讨论")
+        provider = fake_provider({"body": "## 今日摘要"})
+        provider.last_usage = {"prompt_tokens": 2_000_000, "completion_tokens": 1_000_000}
+        provider.config["price_input_per_million"] = 10.0
+        provider.config["price_output_per_million"] = 10.0
+        runtime, store, _clock = duty_env(now=now, provider=provider, dirs={"daily": "daily"})
+        _define(store, "daily_brief", scope=("notes",), limits={"max_cost_cents": 5})
+        result = runtime.run_once("daily_brief")
+        assert result["run"]["status"] == "budget_exceeded"
+        assert "金额预算" in result["run"]["summary"]["reason"]
+        assert store.list_proposals() == []
+
     def test_existing_output_is_not_overwritten(self, duty_env, services):
         vault = services.require_vault()
         now = time.time()

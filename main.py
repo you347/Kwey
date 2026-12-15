@@ -58,15 +58,29 @@ def _open_browser(url: str) -> None:
         pass
 
 
-def _hide_subprocess_windows() -> None:
-    """窗口化打包运行时，隐藏所有控制台子进程窗口（git/soffice 等不再闪黑框）。
+def _has_console() -> bool:
+    """当前进程是否挂着一个可见控制台窗口（python.exe 黑窗或终端）。判断不了按有处理。"""
+    try:
+        import ctypes
 
-    仅 Windows + PyInstaller 冻结包生效；源码模式（python.exe 自带控制台）不处理。
+        return bool(ctypes.windll.kernel32.GetConsoleWindow())
+    except Exception:  # noqa: BLE001 —— 非 Windows / 受限环境
+        return True
+
+
+def _hide_subprocess_windows() -> None:
+    """隐藏所有控制台子进程窗口（git/soffice 等不再闪黑框）。
+
+    触发条件（Windows）：PyInstaller 冻结包，或当前进程本就没有控制台窗口
+    （pythonw、桌面快捷方式、被其它 GUI 程序拉起的无控制台进程）——这些情况下
+    子进程默认会各自弹出控制台黑窗。源码模式 ``python main.py`` 自带控制台，
+    子进程共享同一个窗口，不做处理。
+
     ``subprocess.run/call/check_output`` 最终都走 ``Popen``，patch 其构造函数即可
     全局覆盖，避免遗漏未来新增的调用点。``CREATE_NO_WINDOW`` 只影响控制台窗口，
     不会影响 WebView2 等 GUI 进程。
     """
-    if sys.platform != "win32" or not is_frozen():
+    if sys.platform != "win32" or not (is_frozen() or not _has_console()):
         return
     import subprocess
 

@@ -10,8 +10,6 @@
   padding: 12px 10px 6px;
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--text-dim);
   flex: none;
 }
@@ -48,7 +46,7 @@
 }
 .sidebar .sidebar__header .btn--mini.btn--active,
 .sidebar .sidebar__header .btn--mini[aria-pressed="true"] {
-  color: var(--accent);
+  color: var(--accent-fg);
   background: var(--accent-faint);
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   font-weight: 600;
@@ -116,7 +114,7 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--warning);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -134,7 +132,7 @@
   background: transparent;
   color: var(--text-dim);
 }
-.tree-row__actions .btn--mini:hover { color: var(--accent); background: var(--accent-faint); }
+.tree-row__actions .btn--mini:hover { color: var(--accent-fg); background: var(--accent-faint); }
 /* 缩进引导线：悬停某分支时把它的引导线提亮，层级更好读 */
 .tree-children {
   margin-left: 15px;
@@ -251,15 +249,15 @@
 .vault-item__badge {
   padding: 0 5px;
   line-height: 1.5;
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   color: var(--text-dim);
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   white-space: nowrap;
 }
-.vault-item__badge--current { color: var(--accent); border-color: var(--accent); background: var(--accent-faint); }
+.vault-item__badge--current { color: var(--accent-fg); border-color: var(--accent); background: var(--accent-faint); }
 .vault-item__badge--missing { color: var(--broken); border-color: var(--broken); }
-.vault-item__time { font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vault-item__time { font-size: var(--fs-2xs); color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 当前库：强调底 + 左侧指示条，与 hover 的灰底区分 */
 .vault-item--current,
 .vault-item--current:hover { background: var(--accent-faint); box-shadow: inset 2px 0 0 var(--accent); }
@@ -268,6 +266,43 @@
 
 /* ---------------- 属性区 ---------------- */
 .properties { padding: 0 18px; font-size: var(--fs-xs); }
+
+/* 属性区与编辑区的纵向分配：.editor-flow 占住工具栏、标题以下的全部高度，里面只有这两块。
+   属性区展开时最多占中心区高度的 40%，属性行在内部滚动，「保存属性」始终可见；
+   编辑区保底中心区高度的 55%。窗口较矮时两条约束会冲突（工具栏 + 标题约占 20%），
+   此时优先保编辑区，属性区相应收窄；但属性区展开时仍保留最小高度（折叠开关 + 一行属性 +
+   操作按钮），窗口矮到连这些都放不下时才让编辑区低于 55%。两条规则用 min()/max() 互相咬合，
+   空间不足时只会压缩属性区，不会溢出。
+   百分比以 shell.js 写在 .center 上的 --center-h 为基准：#editor-area 内的 % 只相对编辑区自身，
+   不含上方的标签栏。选择器带 #editor-area 以压过 editor.css 的同名类规则。 */
+/* 带操作按钮的提示条（utils.js 的 toast 的 actions 参数）：文字可换行，按钮靠右 */
+.toast:has(.toast__actions) { max-width: min(520px, calc(100vw - 44px)); }
+.toast__text { flex: 1 1 auto; min-width: 0; }
+.toast__actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: 12px; }
+
+.editor-flow { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#editor-area {
+  --props-min-h: calc(var(--fs-xs) * 10.5);
+  /* 编辑区上下外边距之和（editor.css 里是 10px + 26px）：外边距不计入 min-height，保底时要一并扣掉；
+     取值不应小于实际外边距之和，否则窗口很矮时底部会溢出相差的那几像素 */
+  --editor-margin-y: 36px;
+}
+#editor-area .properties {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: calc(var(--fs-xs) * 2.4);
+  max-height: calc(0.4 * var(--center-h, 100vh));
+}
+#editor-area .properties:empty { min-height: 0; }
+#editor-area .properties:has(#props-body:not(.hidden)) { min-height: var(--props-min-h); }
+#editor-area .properties-toggle { flex: none; align-self: flex-start; }
+#editor-area .properties-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+#editor-area .properties-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#editor-area .properties-actions { flex: none; }
+#editor-area .editor-container {
+  min-height: min(calc(0.55 * var(--center-h, 100vh)), calc(100% - var(--props-min-h) - var(--editor-margin-y)));
+}
 .properties-table { width: 100%; border-collapse: collapse; }
 .properties-table td { padding: 2px 4px; }
 .properties-table input { width: 100%; font-size: var(--fs-xs); padding: 2px 6px; min-height: 24px; }
@@ -281,7 +316,7 @@
 }
 .properties-actions { display: flex; gap: 6px; margin: 4px 0; }
 .properties-toggle { color: var(--text-dim); cursor: pointer; font-size: var(--fs-xs); }
-.properties-toggle:hover { color: var(--accent); }
+.properties-toggle:hover { color: var(--accent-fg); }
 
 /* ---------------- 内置智能体聊天面板 ---------------- */
 /* 聊天区独立字号：--font-chat 由设置页写入，消息/输入框/步骤条一起缩放 */
@@ -319,7 +354,7 @@
   padding: 6px 10px;
   border-radius: var(--radius-lg);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
   line-height: 1.65;
   /* 正文可选中：右键菜单被桌面壳屏蔽时仍能拖选 / 复制 */
   user-select: text;
@@ -349,7 +384,7 @@
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 .chat-action:hover { background: var(--bg-hover); color: var(--text); }
-.chat-action[aria-pressed="true"] { background: var(--accent-faint); color: var(--accent); }
+.chat-action[aria-pressed="true"] { background: var(--accent-faint); color: var(--accent-fg); }
 .chat-msg--user .chat-msg__bubble { background: var(--accent-faint); border: 1px solid var(--border-faint); }
 .chat-msg--assistant .chat-msg__bubble { background: var(--bg-alt); border: 1px solid var(--border-faint); }
 .chat-msg--error .chat-msg__bubble {
@@ -380,7 +415,7 @@
   color: var(--text-secondary);
 }
 #panel-chat .chat-markdown hr { margin: 8px 0; border: 0; border-top: 1px solid var(--border-faint); }
-#panel-chat .chat-markdown a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+#panel-chat .chat-markdown a { color: var(--accent-fg); text-decoration: underline; text-underline-offset: 2px; }
 #panel-chat .chat-markdown a:hover { color: var(--text); }
 #panel-chat .chat-markdown del { color: var(--text-secondary); }
 #panel-chat .chat-markdown code {
@@ -409,7 +444,7 @@
 }
 #panel-chat .chat-code:hover .chat-code-copy,
 #panel-chat .chat-code:focus-within .chat-code-copy { opacity: 1; }
-#panel-chat .chat-code-copy:hover { color: var(--accent); border-color: var(--accent); }
+#panel-chat .chat-code-copy:hover { color: var(--accent-fg); border-color: var(--accent); }
 @media (hover: none) { #panel-chat .chat-code-copy { opacity: 0.35; } }
 /* 表格：块级滚动容器，窄侧栏里横滚而不撑破气泡 */
 #panel-chat .chat-markdown table {
@@ -467,8 +502,8 @@
   padding: 0; border: 0; background: transparent;
   color: var(--text); font: inherit; cursor: pointer; text-align: left;
 }
-.chat-context__path:hover .chat-context__name { color: var(--accent); }
-.chat-context__path .icon { flex: none; width: 13px; height: 13px; color: var(--accent); }
+.chat-context__path:hover .chat-context__name { color: var(--accent-fg); }
+.chat-context__path .icon { flex: none; width: 13px; height: 13px; color: var(--accent-fg); }
 .chat-context__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-context__dir {
   flex: 0 0 auto; min-width: 0; max-width: 45%; color: var(--text-dim);

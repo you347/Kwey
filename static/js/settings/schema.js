@@ -15,7 +15,7 @@
  */
 
 /** 与 app/server.py 的 FastAPI(version=...) 对齐；仅用于「关于」卡展示。 */
-export const APP_VERSION = '0.5.4';
+export const APP_VERSION = '0.5.5';
 
 export const GROUPS = [
   {
@@ -156,7 +156,7 @@ export const GROUPS = [
     id: 'agent',
     title: 'Agent Link',
     icon: 'i-link',
-    desc: 'MCP 接入、写盘快照与访问令牌',
+    desc: 'MCP 接入与访问令牌',
     cards: [
       {
         title: 'MCP Server',
@@ -167,6 +167,23 @@ export const GROUPS = [
         ],
       },
       {
+        title: '访问令牌',
+        desc: '供 Agent 以 HTTP 方式读写 vault，权限三级：只读 / 读写 / 管理',
+        note: 'token 仅保存在本机浏览器；撤销后使用它的 Agent 会立即失去访问权限。',
+        rows: [
+          { type: 'custom', label: '当前 Token', mount: 'token-issue' },
+          { type: 'custom', id: 'agent-token-list', full: true, className: 'agent-token-list' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'snapshots',
+    title: '快照',
+    icon: 'i-restore',
+    desc: '写盘自动提交与历史回滚',
+    cards: [
+      {
         title: 'git 快照',
         desc: '每次写盘自动提交，可在快照时间线回滚',
         rows: [
@@ -174,15 +191,6 @@ export const GROUPS = [
             type: 'switch', id: 'settings-snapshots-enabled', label: '启用写盘快照',
             hint: { id: 'agent-snapshot-status', text: '快照状态读取中…' },
           },
-        ],
-      },
-      {
-        title: '访问令牌',
-        desc: '供 Agent 以 HTTP 方式读写 vault，权限三级：只读 / 读写 / 管理',
-        note: 'token 仅保存在本机浏览器；撤销后使用它的 Agent 会立即失去访问权限。',
-        rows: [
-          { type: 'custom', label: '当前 Token', mount: 'token-issue' },
-          { type: 'custom', id: 'agent-token-list', full: true, className: 'agent-token-list' },
         ],
       },
     ],

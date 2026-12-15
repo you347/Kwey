@@ -21,12 +21,16 @@ MONTH = "/api/periodic/month"
 
 
 @pytest.fixture
-def api(vault_dir: Path):
-    """本地 FastAPI（只挂本卡 router）+ 服务族初始化；结束统一 reset。"""
+def api(vault_dir: Path, auth_overrides):
+    """本地 FastAPI（只挂本卡 router）+ 服务族初始化；结束统一 reset。
+
+    router 为模块级单例：全量测试里 create_app() 的 guard 会给它的读路由挂上令牌依赖，
+    这里与其余用例一致用 auth_overrides 跳过鉴权层。"""
     deps.reset_services()
     deps.init_services(vault_dir, open_now=True)
     app = FastAPI()
     app.include_router(router)
+    auth_overrides(app)
     with TestClient(app) as client:
         yield client
     deps.reset_services()

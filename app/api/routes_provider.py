@@ -36,6 +36,8 @@ class ProviderConfigBody(BaseModel):
     protocol: Optional[str] = None
     timeout: Optional[float] = None
     max_context_chars: Optional[int] = None
+    price_input_per_million: Optional[float] = None
+    price_output_per_million: Optional[float] = None
 
 
 def _ok(data: Any) -> Dict[str, Any]:

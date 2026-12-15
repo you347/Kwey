@@ -12,7 +12,7 @@ import { clamp, round1, escapeHtml, escapeAttr, computeFit, zoomTransform, scree
  * 颜色全部走主题 CSS 变量（亮/暗自动适配）。零第三方依赖。
  */
 
-import { api, reportError } from './api.js';
+import { api, reportError, fetchAuthedBlobUrl } from './api.js';
 import { emit } from './state.js';
 import { $, debounce, toast, basename, stripMd } from './utils.js';
 import { askText } from './dialog.js';
@@ -342,11 +342,16 @@ function buildNodeEl(node) {
       thumb.decoding = 'async';
       thumb.draggable = false;
       thumb.alt = '';
-      thumb.src = thumbUrl(node.file);
-      thumb.addEventListener('error', () => {
+      const fallbackThumb = () => {
         thumb.remove();
         el.classList.remove('cv-node--image');
-      }, { once: true });
+      };
+      thumb.addEventListener('error', fallbackThumb, { once: true });
+      fetchAuthedBlobUrl(thumbUrl(node.file)).then((url) => {
+        if (!thumb.isConnected) { URL.revokeObjectURL(url); return; }
+        thumb.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+        thumb.src = url;
+      }).catch(fallbackThumb);
       box.appendChild(thumb);
     }
     const name = document.createElement('div');

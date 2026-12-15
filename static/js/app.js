@@ -2,7 +2,9 @@
 
 import { api, connectWS, reportError } from './api.js';
 import { initTelemetry } from './telemetry.js';
-import { initExtensions } from './extensions.js';
+import { initExtensions, markVaultOpen } from './extensions.js';
+import { promptAfterSave, setPromptVault } from './snapshotprompt.js';
+import { initWizard } from './wizard.js';
 import { state, on, emit } from './state.js';
 import { debounce, escapeHtml, toast, wordCount, saveStateKind, copyPath, basename, stripMd, $, $all } from './utils.js';
 import { askText } from './dialog.js';
@@ -71,7 +73,7 @@ let conflictBusy = false;
 /* ------------------------------------------------------------------ 启动 */
 async function bootstrap() {
   initTelemetry();          // 最早挂载：启动期异常也要能上报
-  await initExtensions();   // 拉扩展清单后再注册命令，保证过滤规则就绪
+  initExtensions();         // 只注册设置卡；扩展清单等知识库与令牌就绪后再拉（见 startVaultUI）
   shell.initShell();
   provenance.initProvenance();
   freshness.initFreshness();
@@ -79,6 +81,11 @@ async function bootstrap() {
   initVaultSwitch();
   initVaultPanel();
   bindStaticButtons();
+  // 首次启动向导（选择知识库 → 开启快照 → 模型接入）挂在「选择知识库」层上；已打开知识库时该层不存在
+  initWizard({
+    ensureSettings: loadSettingsIfNeeded,
+    openModelSettings: () => settings.openSettings({ group: 'provider' }),
+  });
   registerCommands();
   bindGlobalKeys();
   // P0-6 / P0-8：浮层初始化与 vault 是否打开无关，必须在这里完成一次
@@ -102,6 +109,7 @@ async function bootstrap() {
   try {
     const health = await api.get('/api/health');
     if (health.vault) {
+      await ensureLocalToken();
       state.settings = await api.get('/api/settings');
       applyTheme(state.settings.theme || 'dark');
       applySkin(state.settings.skin || 'ink');
@@ -109,7 +117,7 @@ async function bootstrap() {
       state.editorMode = state.settings.editor_mode || 'split';
       await startVaultUI();
     } else {
-      $('#welcome-hint').textContent = '尚未打开 vault：请点击下方按钮，或在设置中打开一个文件夹。';
+      $('#welcome-hint').textContent = '还没有打开知识库：点击下方按钮，几步完成初始设置。';
       // 未打开 vault 时先初始化编辑器与设置（打开 vault 后无需重载页面）
       await setupEditor();
       settings.initSettings();
@@ -134,19 +142,59 @@ async function setupEditor() {
   splitview.initSplitView();
 }
 
-/** vault 就绪后的 UI 初始化（可重复调用：切换 vault 后）。 */
-async function startVaultUI() {
-  // A4 后 pulse/chat/organize 等端点需 token；本地 UI 首次使用时自动引导签发，
-  // 之后 api.js 会给所有请求统一带上（409=库里已有 token 但本机未保存，交给设置页处理）。
+let settingsLoading = null;
+
+/** 本地 UI 的访问令牌：首次使用时经 /api/agent/bootstrap 签发并存进 localStorage。
+ *  读接口也要求令牌后，必须在第一次受保护的请求（如 /api/settings）之前完成。
+ *  并发调用共享同一次签发（bootstrap 会吊销旧的 local-ui 令牌，并发签两次会让前一个立刻失效）。 */
+let tokenPromise = null;
+async function ensureLocalToken() {
   try {
-    if (!localStorage.getItem('kwey.agent.token')) {
+    if (localStorage.getItem('kwey.agent.token')) return;
+  } catch { return; }
+  if (!tokenPromise) {
+    tokenPromise = (async () => {
       try {
         const boot = await api.post('/api/agent/bootstrap', {});
         if (boot && boot.token) localStorage.setItem('kwey.agent.token', boot.token);
-      } catch { /* 409=库里已有 token 但本机未保存；在设置页重新生成即可 */ }
-    }
-  } catch { /* localStorage 不可用时忽略 */ }
+      } catch { /* 409=库里已有 token 但本机未保存，交给设置页重新生成；其余错误由后续请求暴露 */ }
+      finally { tokenPromise = null; }
+    })();
+  }
+  return tokenPromise;
+}
+
+/** 设置还没有载入过（从「未打开知识库」的状态打开了一个知识库）时取一次，并应用外观与编辑模式；
+ *  已经载入过（启动时恢复、或在设置页里刷新过）则不动，不覆盖用户刚改的值。 */
+async function loadSettingsIfNeeded() {
+  if (Object.keys(state.settings || {}).length) return;
+  if (!settingsLoading) {
+    settingsLoading = (async () => {
+      // 向导/切库等入口可能先于 startVaultUI 调用这里：受保护的读请求前先确保令牌就绪
+      await ensureLocalToken();
+      const saved = await api.get('/api/settings');
+      if (!Object.keys(state.settings || {}).length) state.settings = saved;
+      applyTheme(state.settings.theme || 'dark');
+      applySkin(state.settings.skin || 'ink');
+      applyFonts(state.settings.fonts);
+      state.editorMode = state.settings.editor_mode || 'split';
+    })().catch((err) => {
+      settingsLoading = null; // 失败不缓存：下次打开知识库时再试
+      throw err;
+    });
+  }
+  return settingsLoading;
+}
+
+/** vault 就绪后的 UI 初始化（可重复调用：切换 vault 后）。 */
+async function startVaultUI() {
+  // 令牌先于一切受保护的读请求（设置、扩展清单、文件树等）；本地 UI 首次使用时自动引导签发。
+  await ensureLocalToken();
+  await loadSettingsIfNeeded().catch(() => {});
+  // 扩展清单需要令牌且知识库已打开：到这里两者都已就绪，再拉清单
+  markVaultOpen().catch(reportError);
   const info = await api.get('/api/vault/info');
+  setPromptVault(info.path);
   $('#vault-name').textContent = info.name;
   $('#welcome-screen').classList.add('hidden');
 
@@ -167,6 +215,7 @@ async function startVaultUI() {
     on('open-file', (path) => {
       if (!path) return;
       csvtable.close();
+      syncRightbarForMode('source');
       viewer.open(path).catch(reportError);
     });
     // txt/csv：从预览切到纯文本编辑（不注入 frontmatter）
@@ -379,6 +428,7 @@ async function loadPlainNote(path) {
     area.classList.remove('hidden');
     area.setAttribute('data-plain', 'true');
     area.dataset.mode = 'source';
+    syncRightbarForMode('source');
     $all('#mode-switch .btn--mini').forEach((b) => b.classList.toggle('btn--active', b.dataset.mode === 'source'));
     $('#empty-state').classList.add('hidden');
     $('#note-title').textContent = basename(path);
@@ -421,6 +471,7 @@ function showNoNote() {
   $('#editor-area')?.removeAttribute('data-plain');
   shell.setStatusPath('');
   $('#editor-area').classList.add('hidden');
+  syncRightbarForMode('source');
   $('#empty-state').classList.remove('hidden');
   renderEmptyRecent();
   refreshPulse();
@@ -505,7 +556,7 @@ function handlePlainModeRequest(next) {
     $('#csv-table .csv-table__cell')?.focus();
     return;
   }
-  if (csvtable.isActive()) editor.setValue(csvtable.getText());
+  if (csvtable.isActive()) editor.setValue(csvtable.getText(), { keepHistory: true });
   csvtable.setMode('source');
   editor.refresh();
   editor.focus();
@@ -537,6 +588,7 @@ async function saveNote(manual) {
     freshness.refresh(state.doc.path).catch(() => {});
     setSaveState(result.links_changed ? '已保存（链接已更新）' : '已保存');
     if (result.links_changed) backlinks.refreshBacklinks(state.doc.path);
+    promptAfterSave();
     if (manual) toast('已保存', 'success', 1500);
   } catch (err) {
     if (err.code === 409) {
@@ -569,6 +621,7 @@ async function savePlainNote(content, manual) {
     tabs.setDirty(false);
     hideConflict();
     setSaveState('已保存');
+    promptAfterSave();
     if (manual) toast('已保存', 'success', 1500);
   } catch (err) {
     if (err.code === 409) {
@@ -601,6 +654,7 @@ async function saveFrontmatter(newFm) {
     provenance.refresh(state.doc.path).catch(() => {});
     freshness.refresh(state.doc.path).catch(() => {});
     emit('tree-refresh');
+    promptAfterSave();
   } catch (err) { reportError(err); }
 }
 
@@ -612,6 +666,16 @@ function applyEditorMode(mode) {
   $all('#mode-switch .btn--mini').forEach((b) => b.classList.toggle('btn--active', b.dataset.mode === mode));
   if (mode !== 'source') refreshPreview();
   else editor.preserveCursor();
+  // 从「预览」切回「分屏」：源码区刚从 display:none 变为可见，CodeMirror 需要重排；
+  // 否则行高为 0，看起来像空白或停留在旧视口（默认编辑模式为预览时打开笔记最明显）
+  if (mode === 'split' && editor.isReady()) editor.refreshLayout();
+  syncRightbarForMode(mode);
+}
+
+/** 分屏（源码与预览并排）且编辑区正在显示时自动收起右栏；规则与恢复逻辑见 shell.syncRightbarForSplit。 */
+function syncRightbarForMode(mode) {
+  const area = $('#editor-area');
+  shell.syncRightbarForSplit(mode === 'split' && !!area && !area.classList.contains('hidden'));
 }
 
 function setEditorMode(mode) {
@@ -662,21 +726,42 @@ function applySkin(skin) {
   if (editor.isReady()) editor.refreshLayout();
 }
 
-async function setSkin(skin) {
+/** 顶栏切换皮肤与明暗时的圆形揭开：新画面从点击的按钮位置展开到整个窗口（浏览器原生的视图过渡）。
+ *  浏览器不支持、或系统开启「减少动效」时不做过渡，直接切换，沿用 body 上原有的颜色过渡。 */
+function revealFrom(origin, update) {
+  const root = document.documentElement;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce || typeof document.startViewTransition !== 'function') { update(); return; }
+  // 不是从按钮触发（例如命令面板）时，从窗口中央揭开
+  const rect = origin && origin.getBoundingClientRect ? origin.getBoundingClientRect() : null;
+  const x = rect && rect.width > 0 ? rect.left + rect.width / 2 : window.innerWidth / 2;
+  const y = rect && rect.width > 0 ? rect.top + rect.height / 2 : window.innerHeight / 2;
+  const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+  root.style.setProperty('--reveal-x', `${Math.round(x)}px`);
+  root.style.setProperty('--reveal-y', `${Math.round(y)}px`);
+  root.style.setProperty('--reveal-r', `${Math.ceil(radius)}px`);
+  // 揭开期间停掉 body 的颜色过渡：否则新画面定格在旧的底色上，揭开之后才变色
+  root.classList.add('is-revealing');
+  document.startViewTransition(update).finished
+    .finally(() => root.classList.remove('is-revealing'))
+    .catch(() => {});
+}
+
+async function setSkin(skin, origin = null) {
   const next = SKINS.includes(skin) ? skin : 'ink';
-  applySkin(next);
+  revealFrom(origin, () => applySkin(next));
   await settings.saveSettings({ skin: next });
   toast(`皮肤：${SKIN_LABELS[next]}`, 'success', 1500);
 }
 
-async function cycleSkin() {
+async function cycleSkin(origin = null) {
   const cur = document.documentElement.dataset.skin || 'ink';
-  await setSkin(SKINS[(SKINS.indexOf(cur) + 1) % SKINS.length]);
+  await setSkin(SKINS[(SKINS.indexOf(cur) + 1) % SKINS.length], origin);
 }
 
-async function toggleTheme() {
+async function toggleTheme(origin = null) {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
+  revealFrom(origin, () => applyTheme(next));
   await settings.saveSettings({ theme: next });
   toast(`已切换为${next === 'dark' ? '暗色' : '亮色'}主题`, 'success', 1500);
 }
@@ -785,10 +870,11 @@ function registerCommands() {
   palette.registerCommand({ id: 'export-print', title: '打印 / 另存为 PDF（浏览器）', run: () => exporter.exportPrint() });
   palette.registerCommand({ id: 'graph', title: '打开全局图谱', run: () => graph.openGlobalGraph() });
   palette.registerCommand({ id: 'graph-local', title: '显示本地图谱', run: () => shell.activatePanel('right', 'graph') });
-  palette.registerCommand({ id: 'hotkeys', title: '快捷键设置', run: () => settings.openSettings() });
+  // 快捷键不是独立分组，是「常规」分组里的一张卡片：进入后滚到该卡片
+  palette.registerCommand({ id: 'hotkeys', title: '快捷键设置', run: () => settings.openSettings({ group: 'general', anchor: 'hotkeys-list' }) });
   palette.registerCommand({ id: 'focus-mode', title: '专注模式（隐藏/恢复两侧面板）', run: () => shell.toggleFocusMode() });
   // M2 Agent Link
-  palette.registerCommand({ id: 'agent-settings', title: '打开 Agent Link 设置', run: () => settings.openSettings() });
+  palette.registerCommand({ id: 'agent-settings', title: '打开 Agent Link 设置', run: () => settings.openSettings({ group: 'agent' }) });
   palette.registerCommand({ id: 'organize', title: '整理当前笔记（diff 确认）', run: () => organize.openOrganize() });
   palette.registerCommand({ id: 'chat', title: '打开内置智能体聊天', run: () => shell.activatePanel('right', 'chat') });
   palette.registerCommand({ id: 'history', title: '查看当前笔记快照时间线', run: () => history.openHistory() });
@@ -826,8 +912,8 @@ async function newDirPrompt() {
 
 /* ------------------------------------------------------------------ 静态按钮/状态栏 */
 function bindStaticButtons() {
-  $('#btn-theme').addEventListener('click', toggleTheme);
-  $('#btn-skin').addEventListener('click', () => { cycleSkin().catch(reportError); });
+  $('#btn-theme').addEventListener('click', (e) => toggleTheme(e.currentTarget));
+  $('#btn-skin').addEventListener('click', (e) => { cycleSkin(e.currentTarget).catch(reportError); });
   $('#mode-switch').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-mode]');
     if (btn) setEditorMode(btn.dataset.mode);

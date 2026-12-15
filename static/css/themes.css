@@ -6,7 +6,35 @@
    1. 组件 CSS 只引用变量，不写死色值 / 圆角 / 阴影 / 动画时长；
    2. 需要新色值时，先加到本文件对应的皮肤 × 明暗块里，再在组件里引用；
    3. 变量名全库共用，禁止在组件 CSS 里重新定义同名变量（会污染全局）。
+   4. 字号、行高、控件高度、层级、缓动只用本文件的令牌；tools/check_frontend.py
+      会拦住本文件之外新增的写死小字号、动画时长与色值。
    ============================================================ */
+
+/* ---------------- 内置西文字体（可变字重，拉丁子集，SIL OFL 1.1） ----------------
+   不联网加载字体。三个文件合计约 116 KB，放在 static/fonts/（许可全文见同目录
+   的 OFL-*.txt）。中文继续使用系统中文字体，由字体栈里其后的回退项承担。
+   font-display: swap —— 字体未就绪时先用系统字体显示，不阻塞文字。 */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Plus Jakarta Sans Variable";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("../fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations");
+}
 
 :root {
   /* 字号（px，由设置页写入 <html> 内联样式；此处为默认值） */
@@ -15,11 +43,26 @@
   --font-editor: 15px;    /* 中心区：源码编辑 + 预览 */
   --font-chat: 13px;      /* 智能体聊天：消息与输入框 */
 
-  /* 字号阶梯：13 基准时 = 12 / 13 / 15 / 20 */
-  --fs-xs: calc(var(--font-ui) - 1px);
+  /* 字号阶梯：界面基准 13px 时 = 11 / 12 / 13 / 15 / 20 / 30 / 48。
+     --fs-2xs 是下限（时间戳、计数），不随基准缩小；--fs-xs 同样设了下限。
+     --fs-2xl 只用于首页与空状态的大型数字。 */
+  --fs-2xs: 11px;
+  --fs-xs: max(11px, calc(var(--font-ui) - 1px));
   --fs-sm: var(--font-ui);
   --fs-md: calc(var(--font-ui) + 2px);
   --fs-lg: calc(var(--font-ui) + 7px);
+  --fs-xl: calc(var(--font-ui) + 17px);
+  --fs-2xl: calc(var(--font-ui) + 35px);
+
+  /* 行高：标题 / 界面 / 正文 三档 */
+  --leading-tight: 1.3;
+  --leading-ui: 1.5;
+  --leading-body: 1.8;
+
+  /* 控件高度三档：界面字号 + 9 / 15 / 19px，默认 22 / 28 / 32px；按钮与输入框共用 */
+  --ctl-h-sm: calc(var(--font-ui) + 9px);
+  --ctl-h-md: calc(var(--font-ui) + 15px);
+  --ctl-h-lg: calc(var(--font-ui) + 19px);
 
   /* 间距阶梯：面板内 4/6/8，卡片与区块 12/16/24 */
   --sp-1: 4px;
@@ -30,20 +73,49 @@
   --sp-6: 24px;
   --hairline: 1px;
 
+  /* 圆角的两个固定形状（不随皮肤变化）：胶囊形、圆形 */
+  --radius-pill: 999px;
+  --radius-round: 50%;
+
+  /* 层级八档，逐级递增：吸顶 < 下拉 < 浮层 < 抽屉 < 对话框 < 气泡 < 提示条 < 开屏。
+     需要插在两档之间时写 calc(var(--z-xxx) + 10)，不要另起一个写死的数。 */
+  --z-sticky: 20;
+  --z-dropdown: 90;
+  --z-overlay: 110;
+  --z-drawer: 130;
+  --z-dialog: 150;
+  --z-popover: 170;
+  --z-toast: 1000;
+  --z-splash: 1100;
+
   /* 输入类控件底色别名（历史组件引用 --bg-input） */
   --bg-input: var(--bg);
 
-  /* 动效：时长 + 缓动。微交互 ≤ --dur-2，浮层入场用 --dur-2/--dur-3 */
+  /* 动效：时长 + 缓动。微交互 ≤ --dur-2，浮层入场用 --dur-2/--dur-3，抽屉用 --dur-4。
+     写法统一为「时长令牌 + 缓动令牌」。 */
   --dur-1: 120ms;
   --dur-2: 180ms;
   --dur-3: 280ms;
+  --dur-4: 420ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* 字体栈：本地优先，不加载 webfont */
-  --font-sans: "Segoe UI Variable Text", "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
-  --font-display: var(--font-sans);
+  /* 焦点光环（全局唯一实现点见文件末尾） */
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+
+  /* 字体栈：不联网加载字体，内置西文字体子集（见文件开头的 @font-face）。
+     --font-ui-family 是字体族；--font-ui 是字号，两者不要混用。 */
+  --font-ui-family: "Inter Variable", "Segoe UI Variable Text", "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-sans: var(--font-ui-family);
+  --font-mono: "JetBrains Mono Variable", "Cascadia Code", Consolas, "Courier New", "PingFang SC", "Microsoft YaHei UI", monospace;
+  --font-display: "Plus Jakarta Sans Variable", "Inter Variable", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  /* 汉字衬线字体栈：只有本机确实装有其中一款时才用于标题（由 index.html 里的
+     fontprobe 探测后写 data-cjk-serif="1"），否则标题整体回退为无衬线。 */
+  --font-serif-cjk: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong";
 }
 
 /* ---------------- 皮肤几何与气质（与明暗无关） ---------------- */
@@ -54,12 +126,18 @@ html[data-skin="ink"] {
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 14px;
-  --font-display: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, "Times New Roman", serif;
   --glass-blur: 14px;
   --gradient-accent: linear-gradient(135deg,
     color-mix(in srgb, var(--accent) 92%, white 8%),
     var(--accent) 55%,
     color-mix(in srgb, var(--accent) 88%, black 12%));
+}
+
+/* 纸墨的衬线标题：只有本机装有汉字衬线字体时才启用（index.html 的 fontprobe 探测后
+   写入 data-cjk-serif="1"）。Windows 默认没有这类字体，标题回退为无衬线，不再落到宋体。 */
+html[data-cjk-serif="1"]:not([data-skin]),
+html[data-cjk-serif="1"][data-skin="ink"] {
+  --font-display: var(--font-serif-cjk), Georgia, "Times New Roman", serif;
 }
 
 /* 石墨 Slate：中性冷色 + 发丝边框 + 稍大圆角，全无衬线 */
@@ -96,7 +174,7 @@ html[data-theme="dark"]:not([data-skin]) {
 
   --text: #f1ede4;
   --text-secondary: #a9a396;
-  --text-dim: #746f65;
+  --text-dim: #928d83;
 
   --border: rgba(241, 237, 228, 0.075);
   --border-strong: rgba(241, 237, 228, 0.16);
@@ -105,6 +183,7 @@ html[data-theme="dark"]:not([data-skin]) {
   --accent: #e2b15f;
   --accent-hover: #efc77c;
   --accent-text: #1c1508;
+  --accent-fg: var(--accent);
   --accent-faint: rgba(226, 177, 95, 0.13);
   --accent-2: #79a99f;
 
@@ -145,7 +224,7 @@ html[data-theme="light"]:not([data-skin]) {
 
   --text: #221e18;
   --text-secondary: #5d5549;
-  --text-dim: #867d6e;
+  --text-dim: #6a6256;
 
   --border: rgba(34, 30, 24, 0.14);
   --border-strong: rgba(34, 30, 24, 0.28);
@@ -154,13 +233,14 @@ html[data-theme="light"]:not([data-skin]) {
   --accent: #b5452c;
   --accent-hover: #96371f;
   --accent-text: #fff8ef;
+  --accent-fg: #ab412a;
   --accent-faint: rgba(181, 69, 44, 0.09);
   --accent-2: #3f6e66;
 
-  --broken: #b5452c;
+  --broken: #ab412a;
   --danger-text: #ffffff;
-  --success: #4f7d3a;
-  --warning: #9a6200;
+  --success: #456d33;
+  --warning: #8b5900;
   --mark: #f4dfa8;
   --tag: #8c3b26;
   --tag-bg: rgba(181, 69, 44, 0.08);
@@ -193,7 +273,7 @@ html[data-theme="dark"][data-skin="slate"] {
 
   --text: #e8ebf0;
   --text-secondary: #a2a9b6;
-  --text-dim: #6f7785;
+  --text-dim: #8a919d;
 
   --border: rgba(232, 235, 240, 0.08);
   --border-strong: rgba(232, 235, 240, 0.18);
@@ -202,6 +282,7 @@ html[data-theme="dark"][data-skin="slate"] {
   --accent: #7c9cff;
   --accent-hover: #9db4ff;
   --accent-text: #0b1020;
+  --accent-fg: var(--accent);
   --accent-faint: rgba(124, 156, 255, 0.14);
   --accent-2: #62b5a7;
 
@@ -241,22 +322,23 @@ html[data-theme="light"][data-skin="slate"] {
 
   --text: #1a1e26;
   --text-secondary: #525b6b;
-  --text-dim: #838c9c;
+  --text-dim: #626976;
 
   --border: rgba(26, 30, 38, 0.1);
   --border-strong: rgba(26, 30, 38, 0.22);
   --border-faint: rgba(26, 30, 38, 0.06);
 
-  --accent: #3d6ff0;
+  --accent: #3c6deb;
   --accent-hover: #2c5bd8;
   --accent-text: #ffffff;
+  --accent-fg: #3561d2;
   --accent-faint: rgba(61, 111, 240, 0.1);
   --accent-2: #2f8f83;
 
-  --broken: #d93a4a;
+  --broken: #c03342;
   --danger-text: #ffffff;
-  --success: #2f8a56;
-  --warning: #a3700b;
+  --success: #28764a;
+  --warning: #8c6009;
   --mark: rgba(61, 111, 240, 0.2);
   --tag: #3d4b63;
   --tag-bg: rgba(61, 111, 240, 0.08);
@@ -289,7 +371,7 @@ html[data-theme="dark"][data-skin="aurora"] {
 
   --text: #eef0fa;
   --text-secondary: #a7acc4;
-  --text-dim: #6e7492;
+  --text-dim: #888da7;
 
   --border: rgba(190, 200, 255, 0.1);
   --border-strong: rgba(190, 200, 255, 0.22);
@@ -298,6 +380,7 @@ html[data-theme="dark"][data-skin="aurora"] {
   --accent: #6ee7d8;
   --accent-hover: #8ff0e4;
   --accent-text: #04201c;
+  --accent-fg: var(--accent);
   --accent-faint: rgba(110, 231, 216, 0.14);
   --accent-2: #a78bfa;
 
@@ -337,22 +420,23 @@ html[data-theme="light"][data-skin="aurora"] {
 
   --text: #141826;
   --text-secondary: #4d5574;
-  --text-dim: #7f88a8;
+  --text-dim: #5e6680;
 
   --border: rgba(20, 24, 38, 0.1);
   --border-strong: rgba(20, 24, 38, 0.22);
   --border-faint: rgba(20, 24, 38, 0.06);
 
-  --accent: #0d9488;
+  --accent: #0c8379;
   --accent-hover: #0b7d73;
   --accent-text: #ffffff;
+  --accent-fg: #0a736a;
   --accent-faint: rgba(13, 148, 136, 0.1);
   --accent-2: #7c5cf0;
 
-  --broken: #e0455e;
+  --broken: #b7384d;
   --danger-text: #ffffff;
-  --success: #1f9d5c;
-  --warning: #b5730a;
+  --success: #177545;
+  --warning: #905b08;
   --mark: rgba(13, 148, 136, 0.22);
   --tag: #4a3f8a;
   --tag-bg: rgba(124, 92, 240, 0.1);
@@ -405,9 +489,9 @@ textarea:focus-visible,
 kbd {
   display: inline-block;
   padding: 1px 5px;
-  font-family: inherit;
+  font-family: var(--font-mono);
   font-size: var(--fs-xs);
-  line-height: 1.5;
+  line-height: var(--leading-ui);
   color: var(--text-secondary);
   background: var(--bg-panel);
   border: 1px solid var(--border);

@@ -3,7 +3,7 @@
 ; 构建方式：
 ;   python build.py --installer
 ; 或手工：
-;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.5.4 installer\kwey.iss
+;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.5.5 installer\kwey.iss
 ;
 ; 设计取舍：
 ; - PrivilegesRequired=lowest：默认装到 %LOCALAPPDATA%\Programs\Kwey，不弹 UAC；
@@ -15,7 +15,7 @@
 ; - CloseApplications=yes：升级时自动关掉旧实例，避免"装完还是旧代码"。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.5.4"
+  #define MyAppVersion "0.5.5"
 #endif
 #define MyAppName "Kwey"
 #define MyAppPublisher "Kwey"
@@ -81,6 +81,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: quicklaunchicon
 
 [Run]
+; 升级覆盖同一路径的 exe 后，Windows 可能继续显示缓存的旧图标；
+; 安装结束刷新一次图标缓存（静默、不等待，不阻塞完成页）。
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden nowait; StatusMsg: "刷新图标缓存…"
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]

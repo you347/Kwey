@@ -10,6 +10,7 @@ import { $, $all, escapeHtml, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { openCapture } from './capture.js';
 import { showBusy } from './organize.js';
+import { attachAiChip } from './ai-chip.js';
 
 export const COMMAND_ID = 'inbox.open';
 
@@ -207,6 +208,8 @@ function ensureDom() {
   $('#btn-ib-close', overlay).addEventListener('click', close);
   $('#btn-ib-refresh', overlay).addEventListener('click', () => { refresh().catch(reportError); });
   $('#btn-ib-suggest', overlay).addEventListener('click', () => { suggest().catch(reportError); });
+  // 「AI 整理」配置了 openai 协议的模型才会请求模型，否则只给规则建议
+  attachAiChip($('#btn-ib-suggest', overlay), { mode: 'openai' });
   $('#btn-ib-capture', overlay).addEventListener('click', () => { close(); openCapture(); });
   overlay.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { close(); e.stopPropagation(); }

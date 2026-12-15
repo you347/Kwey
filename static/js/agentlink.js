@@ -1,4 +1,4 @@
-/* Agent Link 设置页（M2）：MCP 启动命令、访问 token、Provider 配置、git 快照开关。 */
+/* Agent Link 设置页（M2）：MCP 启动命令、访问 token、Provider 配置、git 快照开关（开关位于「快照」分组）。 */
 
 import { api, reportError, renewToken } from './api.js';
 import { state, emit } from './state.js';

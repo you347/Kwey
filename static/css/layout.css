@@ -13,7 +13,7 @@
   border-bottom: 1px solid var(--border);
   flex: none;
   position: relative;
-  z-index: 20;
+  z-index: var(--z-sticky);
 }
 .titlebar__brand { font-weight: 500; font-size: var(--fs-md); letter-spacing: -0.01em; }
 .titlebar__vault { font-weight: 400; font-size: var(--fs-xs); color: var(--text-dim); margin-left: var(--sp-3); }
@@ -69,8 +69,6 @@
   font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   flex: none;
 }
 .sidebar__header-actions { display: flex; gap: var(--sp-1); }
@@ -84,7 +82,7 @@
   cursor: pointer;
   border-right: 1px solid var(--border);
 }
-.collapse-btn:hover { color: var(--accent); }
+.collapse-btn:hover { color: var(--accent-fg); }
 
 /* ---------------- 中央区 ---------------- */
 .center {
@@ -132,7 +130,7 @@
 .tab:hover { color: var(--text); background: var(--bg-hover); }
 .tab--active {
   background: var(--accent-faint);
-  color: var(--accent);
+  color: var(--accent-fg);
   font-weight: 500;
 }
 .tab__close {
@@ -207,6 +205,7 @@
   flex: 1;
   display: flex;
   align-items: center;
+  align-items: safe center; /* 放不下时从顶部开始，不把标题顶出可视区 */
   justify-content: center;
   overflow-y: auto;
   animation: panel-in 0.16s ease-out;
@@ -238,8 +237,6 @@
 .empty-state__recent-title {
   font-size: var(--fs-xs);
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
   padding: 4px 8px;
   font-weight: 600;
 }
@@ -291,8 +288,6 @@
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
 }
 .pulse__head-count { font-size: var(--fs-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .pulse__tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-3); }
@@ -317,7 +312,7 @@
   font-variant-numeric: tabular-nums;
 }
 .pulse-tile__label { font-size: var(--fs-xs); color: var(--text-dim); }
-.pulse-tile--accent .pulse-tile__num { color: var(--accent); }
+.pulse-tile--accent .pulse-tile__num { color: var(--accent-fg); }
 .pulse-tile--broken .pulse-tile__num { color: var(--broken); }
 .pulse-tile--skeleton { cursor: default; pointer-events: none; }
 .pulse-tile--skeleton .pulse-tile__num,
@@ -346,8 +341,6 @@
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
   padding: 2px;
 }
 .pulse__agent-item {
@@ -370,7 +363,7 @@
   color: var(--text);
   font-weight: 600;
 }
-.pulse__agent-action { flex: none; color: var(--accent); }
+.pulse__agent-action { flex: none; color: var(--accent-fg); }
 .pulse__agent-path {
   flex: 1;
   overflow: hidden;
@@ -379,6 +372,61 @@
   color: var(--text-secondary);
 }
 .pulse__agent-time { flex: none; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* ---------------- 首页数据可视化：近 12 周热力图、趋势线与双链连接占比圆环（同一张卡片） ---------------- */
+.pulse__insights { display: flex; }
+.pulse-card {
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.pulse-card__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.pulse-card__title { font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); }
+.pulse-card__meta { font-size: var(--fs-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.pulse-chart-row { display: flex; align-items: center; gap: var(--sp-4); }
+.pulse-heat { flex: none; display: block; }
+.pulse-heat rect { stroke: none; }
+.pulse-trend { flex: 1 1 0; min-width: 80px; display: block; }
+.pulse-trend__area { stroke: none; fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+.pulse-trend__daily { fill: none; stroke: color-mix(in srgb, var(--accent) 55%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.pulse-trend__avg { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.pulse-link {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 0 0 var(--sp-4);
+  border: 0;
+  border-left: 1px solid var(--border-faint);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.pulse-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.pulse-ring { position: relative; flex: none; width: 48px; height: 48px; }
+.pulse-ring svg { display: block; }
+.pulse-ring circle { fill: none; stroke-width: 5; }
+.pulse-ring__track { stroke: color-mix(in srgb, var(--text) 9%, transparent); }
+.pulse-ring__value { stroke: var(--accent); }
+.pulse-ring__orphan { stroke: var(--text-dim); }
+.pulse-ring__center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pulse-legend { display: grid; gap: 2px; font-size: var(--fs-xs); line-height: var(--leading-ui); color: var(--text-secondary); white-space: nowrap; }
+.pulse-legend__dot { display: inline-block; width: 8px; height: 8px; margin-right: var(--sp-2); border-radius: var(--radius-round); vertical-align: 1px; }
 
 /* ---------------- 设置页外的共享行样式 ----------------
    设置页自身的视觉规则全部收敛到 settings-ui.css（唯一视觉源）；

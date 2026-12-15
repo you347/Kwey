@@ -46,7 +46,7 @@ async function refresh() {
   }
   const log = await api.get('/api/history/log', { path, limit: 30 });
   if (!log.length) {
-    setEmpty(box, '这篇笔记暂无快照。请在「设置 → Agent Link」开启 git 快照，之后每次写盘会自动提交。');
+    setEmpty(box, '这篇笔记暂无快照。请在「设置 → 快照」开启 git 快照，之后每次写盘会自动提交。');
     return;
   }
   box.innerHTML = log.map((item) => `

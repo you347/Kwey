@@ -7,6 +7,9 @@
     → 记录自写路径+时间戳（防 watcher 回环）→ reindex_note 增量索引
     → EventBus 广播（UPDATED / MOVED / DELETED / LINKS_CHANGED / INDEX_READY）
 
+新建与保存笔记另会累计每日写作量（``writing_stats``，见 app/vault/writing_stats.py）；
+统计失败只记日志，不影响已经落盘的笔记。
+
 领域异常统一抛 fastapi HTTPException（由 server.py 包装为 {code,data,message}）：
     404 不存在 / 409 已存在或 mtime 冲突 / 400 路径非法。
 """
@@ -65,6 +68,7 @@ from app.vault.provenance import (
     read_declared_fields,
     resolve_actor,
 )
+from app.vault.writing_stats import WritingStats
 
 logger = logging.getLogger("kwey.vault")
 class VaultService(NoteOpsMixin, FileOpsMixin, DocOpsMixin):
@@ -89,6 +93,7 @@ class VaultService(NoteOpsMixin, FileOpsMixin, DocOpsMixin):
         self.indexer = indexer
         self.rewriter = rewriter
         self.provenance = provenance if provenance is not None else ProvenanceStore(root)
+        self.writing_stats = WritingStats(root)  # 每日写作量（.kwey/writing-stats.json）
         self.lock = threading.RLock()
         self.recent_self_writes: Dict[str, float] = {}
         self._watcher = None  # 由 deps 装配；start_watcher/stop_watcher 转发

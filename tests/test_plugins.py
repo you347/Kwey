@@ -21,7 +21,7 @@ from app.plugins.registry import PluginRegistry
 
 
 @pytest.fixture
-def plugins_client(services):
+def plugins_client(services, auth_overrides):
     """仅挂本卡 router 的 TestClient。
 
     server.py 属共享文件（router 由集成卡统一 include），本卡测试自建 app 验证
@@ -31,6 +31,8 @@ def plugins_client(services):
     """
     app = FastAPI()
     app.include_router(plugins_router)
+    # 安装 / 启用 / 卸载插件是写接口，带写令牌校验；与 conftest 的 client 一样用覆盖层跳过
+    auth_overrides(app)
     with TestClient(app) as c:
         yield c
 

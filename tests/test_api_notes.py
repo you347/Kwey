@@ -61,6 +61,31 @@ class TestNoteCrud:
         payload = _body(client.delete("/api/note", params={"path": "notes/测试笔记.md"}))
         assert payload["data"]["trash_path"].startswith(".trash/")
 
+    def test_update_partial_frontmatter_keeps_created(self, client):
+        """回归：更新时传入的新属性块缺少 created，原有的创建时间不能被清掉。"""
+        path = "notes/回归.md"
+        _body(client.post("/api/note", json={"path": path, "content": "# 回归"}))
+        before = _body(client.get("/api/note", params={"path": path}))["data"]["frontmatter"]
+        assert before["created"]
+
+        # 只传部分属性（没有 created）：属性以传入的为准，created 沿用原值
+        _body(client.put("/api/note", json={
+            "path": path, "content": "# 改过", "frontmatter": {"title": "部分属性"},
+        }))
+        after = _body(client.get("/api/note", params={"path": path}))["data"]
+        assert after["content"] == "# 改过"
+        assert after["frontmatter"]["title"] == "部分属性"
+        assert after["frontmatter"]["created"] == before["created"]
+        assert after["frontmatter"]["updated"]
+
+        # 调用方显式传入 created 时，以传入值为准
+        _body(client.put("/api/note", json={
+            "path": path, "content": "# 再改",
+            "frontmatter": {"created": "2020-01-01T00:00:00+08:00"},
+        }))
+        again = _body(client.get("/api/note", params={"path": path}))["data"]["frontmatter"]
+        assert again["created"] == "2020-01-01T00:00:00+08:00"
+
     def test_resolve(self, client):
         data = _body(client.get("/api/note/resolve", params={"target": "2026计划"}))["data"]
         assert data["exists"] is True

@@ -27,6 +27,7 @@ from app.duty.policy import (
     in_scope,
     last_due_slot,
     normalize_definition,
+    schedule_window,
     slot_key,
 )
 from app.duty.recipes import recipe_for
@@ -367,15 +368,20 @@ class DutySupervisor:
     def _definition_payload(self, definition: Mapping[str, Any]) -> Dict[str, Any]:
         scope = [str(item) for item in (definition.get("scope") or [])]
         recipe = recipe_for(str(definition["recipe"]))
+        schedule = dict(definition.get("schedule") or {})
+        if schedule:
+            # 旧定义缺运行时段时补一个可展示的窗口（不改写库里的原值，下次保存时补齐）
+            schedule["window"] = schedule_window(schedule)
         return {
             "id": str(definition["duty_id"]),
             "duty_id": str(definition["duty_id"]),
             "recipe": str(definition["recipe"]),
             "enabled": bool(definition.get("enabled")),
+            "ever_enabled": bool(definition.get("ever_enabled")),
             "scope": ",".join(scope),
             # 空范围对 daily_brief / weekly_health 是「全库」默认，仅 inbox_duty 要求必填。
             "scope_required": bool(recipe.requires_scope),
-            "schedule": dict(definition.get("schedule") or {}),
+            "schedule": schedule,
             "limits": dict(definition.get("limits") or {}),
             "config_version": int(definition.get("config_version") or 1),
         }
@@ -414,6 +420,13 @@ class DutySupervisor:
         ]
         running = self.store.list_runs(status="running", limit=1)
         queued = self.store.list_runs(status="queued", limit=200)
+        # 模型名要反映当前配置：Provider 在构造时读取配置，而设置页改模型后
+        # runtime.provider 仍是上一次的实例（面板据此向用户确认将使用的模型）。
+        if self._provider_factory is not None:
+            try:
+                self.runtime.provider = self._provider_factory()
+            except Exception:  # noqa: BLE001 —— 模型未配置不应阻断概览
+                self.runtime.provider = None
         provider = getattr(self.runtime, "provider", None)
         configured = bool(getattr(provider, "configured", False))
         model = ""

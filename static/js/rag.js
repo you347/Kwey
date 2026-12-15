@@ -10,6 +10,7 @@ import { emit } from './state.js';
 import { $, escapeHtml, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { showBusy } from './organize.js';
+import { attachAiChip } from './ai-chip.js';
 
 let initialized = false;
 let history = [];   // [{question, answer, sources, used_provider, hallucinated}]
@@ -77,6 +78,8 @@ export function initRag() {
   $('#btn-rag-close')?.addEventListener('click', closeRag);
   $('#btn-rag-clear')?.addEventListener('click', clearHistory);
   $('#btn-rag-ask')?.addEventListener('click', () => { ask().catch(reportError); });
+  // 提问需要 openai 协议的模型；未配置时后端返回检索摘录，不请求模型
+  attachAiChip($('#btn-rag-ask'), { mode: 'openai', place: 'row' });
   $('#overlay-rag')?.addEventListener('mousedown', (e) => {
     if (e.target === $('#overlay-rag')) closeRag();
   });

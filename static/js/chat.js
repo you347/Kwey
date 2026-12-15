@@ -5,9 +5,10 @@
 import { api, authHeaders, renewToken } from './api.js';
 import { state, on, emit } from './state.js';
 import { activatePanel, currentPanel } from './shell.js';
-import { $, escapeHtml, toast, copyText, confirmDialog } from './utils.js';
+import { $, toast, copyText, confirmDialog } from './utils.js';
 import { askConfirm } from './dialog.js';
 import { openSettings } from './settings/index.js';
+import { attachAiChip, syncAiChips } from './ai-chip.js';
 
 let initialized = false;
 let history = [];
@@ -211,6 +212,8 @@ function ensureChatDeco() {
     busy.append(orb, text);
   }
   const actions = $('.chat-input__actions');
+  // 「发送」只在模型可用时才会请求模型：与发送按钮的可用状态保持一致
+  if (actions) attachAiChip($('#btn-chat-send'), { mode: 'openai', when: () => providerReady });
   if (actions && !actions.querySelector('.chat-input__hint')) {
     const hint = document.createElement('span');
     hint.className = 'chat-input__hint';
@@ -233,6 +236,19 @@ function watchRightbarVisibility() {
     if (streaming) mountBusyVisual().catch(() => {});
     if (pendingEl && pendingEl.classList.contains('chat-msg--pending')) mountTypingVisual(pendingEl).catch(() => {});
   }).observe(bar, { attributes: true, attributeFilter: ['class'] });
+}
+
+/** 把输入区的实际高度写到 --chat-composer-h：聊天面板可见时，提示条据此上移到输入区上方，
+ *  不再挡住发送按钮（样式见 overlays.css 的 .toasts 规则）。 */
+function watchComposerHeight() {
+  const composer = $('#panel-chat .chat-input');
+  if (!composer || typeof ResizeObserver === 'undefined') return;
+  const sync = () => {
+    document.documentElement.style.setProperty(
+      '--chat-composer-h', `${Math.round(composer.getBoundingClientRect().height)}px`);
+  };
+  sync();
+  new ResizeObserver(sync).observe(composer);
 }
 
 /* ------------------------------------------------------------------ 工作区上下文 */
@@ -315,11 +331,14 @@ export function initChat() {
   if (initialized) return;
   initialized = true;
   ensureChatDeco();
+  initFollow();
   watchRightbarVisibility();
+  watchComposerHeight();
   $('#btn-chat-send').addEventListener('click', () => send());
   $('#btn-chat-stop').addEventListener('click', () => { if (aborter) aborter.abort(); });
   $('#btn-chat-clear').addEventListener('click', clearChat);
-  $('#btn-chat-setup').addEventListener('click', () => openSettings());
+  // 「去设置」直达模型接入分组（schema.js 里的 provider），不再停在「常规」
+  $('#btn-chat-setup').addEventListener('click', () => openSettings({ group: 'provider' }));
   $('#chat-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   });
@@ -394,6 +413,8 @@ function clearChat() {
   destroyTypingVisual();
   pendingEl = null;
   $('#chat-messages').innerHTML = EMPTY_HINT;
+  unread = false;
+  syncJump();
 }
 
 /* ------------------------------------------------------------------ Provider 就绪态 */
@@ -417,6 +438,7 @@ async function refreshProvider() {
   }
   banner.classList.toggle('hidden', providerReady);
   syncButtons();
+  syncAiChips();
 }
 
 function syncButtons() {
@@ -437,6 +459,59 @@ function scrollBottom() {
 function isNearBottom() {
   const box = $('#chat-messages');
   return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+}
+
+/* ---- 自动跟随：贴着底部时跟随新内容；向上翻看时不打断，只显示「回到底部」 ---- */
+let stick = true;      // 用户是否贴着底部
+let unread = false;    // 向上翻看期间是否有新内容到达
+let jumpBtn = null;
+
+/** 消息区外面包一层定位容器：「回到底部」固定在消息区右下角，不受输入区 / 忙碌条高度影响。 */
+function initFollow() {
+  const box = $('#chat-messages');
+  if (!box || !box.parentElement) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'chat-follow';
+  box.replaceWith(wrap);
+  wrap.appendChild(box);
+
+  jumpBtn = document.createElement('button');
+  jumpBtn.type = 'button';
+  jumpBtn.className = 'chat-jump hidden';
+  jumpBtn.title = '回到底部';
+  jumpBtn.setAttribute('aria-label', '回到底部');
+  jumpBtn.appendChild(lineIcon(null, JUMP_DOWN_PATH));
+  const dot = document.createElement('span');
+  dot.className = 'chat-jump__dot';
+  dot.setAttribute('aria-hidden', 'true');
+  jumpBtn.appendChild(dot);
+  jumpBtn.addEventListener('click', () => {
+    box.scrollTo({ top: box.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  });
+  wrap.appendChild(jumpBtn);
+
+  box.addEventListener('scroll', () => {
+    const near = isNearBottom();
+    if (near) unread = false;
+    stick = near;
+    syncJump();
+  }, { passive: true });
+}
+
+function syncJump() {
+  if (!jumpBtn) return;
+  jumpBtn.classList.toggle('hidden', stick);
+  jumpBtn.classList.toggle('chat-jump--unread', !stick && unread);
+}
+
+/** 新内容到达：贴着底部就跟随滚动；用户正在向上翻看时不打断，只标记未读并显示「回到底部」。 */
+function follow() {
+  if (stick) {
+    scrollBottom();
+    return;
+  }
+  unread = true;
+  syncJump();
 }
 
 function firstHintRemoved() {
@@ -466,7 +541,10 @@ function buildActions(role) {
     if (act === 'like' || act === 'dislike') btn.setAttribute('aria-pressed', 'false');
     bar.appendChild(btn);
   };
-  action('copy', '复制', '复制这条消息');
+  const copyBtn = buildCopyButton('chat-action', '复制');
+  copyBtn.dataset.act = 'copy';
+  copyBtn.title = '复制这条消息';
+  bar.appendChild(copyBtn);
   if (role === 'user') {
     action('undo', '撤回', '撤回这条消息及其后的对话');
   } else if (role === 'assistant') {
@@ -491,7 +569,7 @@ function buildMessage(role, text, cut) {
   el.appendChild(buildActions(role));
 
   $('#chat-messages').appendChild(el);
-  scrollBottom();
+  follow();
   // 助手回复补一次 Markdown 渲染（同步先塞纯文本兜底；用户/报错气泡保持纯文本）
   if (role === 'assistant') renderAssistantMarkdown(bubble, text);
   return el;
@@ -513,7 +591,7 @@ function addAssistantPending() {
   el.appendChild(bubble);
 
   $('#chat-messages').appendChild(el);
-  scrollBottom();
+  follow();
   return el;
 }
 
@@ -524,7 +602,6 @@ const APPEND_RENDER_DELAY = 120;       // 追加片段的重渲染防抖：避�
 /** 助手气泡异步升级为 Markdown；失败保持纯文本，聊天不因渲染失败而中断。 */
 async function renderAssistantMarkdown(bubble, text) {
   if (!text || text.length > RENDER_LIMIT) return;
-  const stick = isNearBottom();
   // 同一气泡可能先后发起多次渲染（流式追加）：只认最后一次，过期结果直接丢弃
   const seq = String((Number(bubble.dataset.renderSeq) || 0) + 1);
   bubble.dataset.renderSeq = seq;
@@ -559,8 +636,72 @@ async function postRender(text) {
   return (payload && payload.data) || null;
 }
 
-/** 围栏代码块包一层 .chat-code：按钮挂在包层上，代码横向滚动时按钮不跟着跑；
- *  事件统一走 #chat-messages 的点击委托。 */
+/* ------------------------------------------------------------------ 复制按钮 */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const COPY_RESET_MS = 1500;      // 对勾 / 失败状态的停留时长
+// 图标集里没有对勾与下箭头：按图标集同样的 24×24 线稿就地画，颜色跟随按钮文字
+const COPY_CHECK_PATH = 'M5 12.5l4.5 4.5L19 7.5';
+const COPY_FAIL_PATH = 'M6 6l12 12M18 6L6 18';
+const JUMP_DOWN_PATH = 'M12 5v14M5 12l7 7 7-7';
+
+function svgNode(tag, attrs) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+  return node;
+}
+
+/** 线条图标：useId 取图标集里的图标，d 是就地画的路径；两者至少给一个。 */
+function lineIcon(useId, d) {
+  const svg = svgNode('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  if (useId) svg.appendChild(svgNode('use', { href: useId }));
+  if (d) svg.appendChild(svgNode('path', { d }));
+  return svg;
+}
+
+/** 复制按钮 = 图标 + 文字；复制后文字与可访问名称一起变化。 */
+function buildCopyButton(className, text) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  btn.dataset.copyText = text;
+  btn.title = text;
+  btn.setAttribute('aria-label', text);
+  btn.appendChild(lineIcon('#i-copy'));
+  const label = document.createElement('span');
+  label.className = 'copy-label';
+  label.textContent = text;
+  btn.appendChild(label);
+  return btn;
+}
+
+/** 复制后的按钮反馈：成功 → 对勾，失败 → 叉与「复制失败」；约 1.5 秒后恢复。 */
+function flashCopy(btn, ok) {
+  if (!btn) return;
+  const text = btn.dataset.copyText || '复制';
+  const paint = (state) => {
+    const svg = btn.querySelector('.icon');
+    const label = btn.querySelector('.copy-label');
+    if (svg) {
+      svg.textContent = '';
+      if (state === 'ok') svg.appendChild(svgNode('path', { d: COPY_CHECK_PATH }));
+      else if (state === 'fail') svg.appendChild(svgNode('path', { d: COPY_FAIL_PATH }));
+      else svg.appendChild(svgNode('use', { href: '#i-copy' }));
+    }
+    btn.classList.toggle('is-ok', state === 'ok');
+    btn.classList.toggle('is-fail', state === 'fail');
+    const word = state === 'ok' ? '已复制' : (state === 'fail' ? '复制失败' : text);
+    if (label) label.textContent = word;
+    btn.setAttribute('aria-label', word);
+  };
+  window.clearTimeout(Number(btn.dataset.copyTimer) || 0);
+  paint(ok ? 'ok' : 'fail');
+  btn.dataset.copyTimer = String(window.setTimeout(() => {
+    if (btn.isConnected) paint('');
+  }, COPY_RESET_MS));
+}
+
+/** 围栏代码块包一层外壳 .chat-code：顶栏放语言（识别不出就不显示）与复制按钮，
+ *  代码区自己横向滚动。不做语法高亮；事件统一走 #chat-messages 的点击委托。 */
 function addCodeCopyButtons(root) {
   root.querySelectorAll('pre').forEach((pre) => {
     const host = pre.parentElement && pre.parentElement.classList.contains('chat-code')
@@ -568,15 +709,24 @@ function addCodeCopyButtons(root) {
       : null;
     if (host) return;   // 已包过：重复渲染兜底
     const wrap = document.createElement('div');
-    wrap.className = 'chat-code';
+    wrap.className = 'chat-code chat-code--framed';
     pre.replaceWith(wrap);
-    wrap.appendChild(pre);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'chat-code-copy';
+    const bar = document.createElement('div');
+    bar.className = 'chat-code__bar';
+    const code = pre.querySelector('code');
+    const langClass = code
+      ? Array.from(code.classList).find((name) => name.startsWith('language-') && name.length > 'language-'.length)
+      : null;
+    if (langClass) {
+      const lang = document.createElement('span');
+      lang.className = 'chat-code__lang';
+      lang.textContent = langClass.slice('language-'.length);
+      bar.appendChild(lang);
+    }
+    const btn = buildCopyButton('chat-code-copy', '复制代码');
     btn.dataset.copyCode = '';
-    btn.textContent = '复制';
-    wrap.appendChild(btn);
+    bar.appendChild(btn);
+    wrap.append(bar, pre);
   });
 }
 
@@ -594,19 +744,17 @@ async function copyCodeBlock(btn) {
   const code = host && host.querySelector('pre > code');
   if (!code) return;
   const ok = await copyText(code.textContent);
+  flashCopy(btn, ok);
   toast(ok ? '已复制' : '复制失败：剪贴板不可用', ok ? 'success' : 'error', 1400);
-  if (!ok) return;
-  btn.textContent = '已复制';
-  window.setTimeout(() => { if (btn.isConnected) btn.textContent = '复制'; }, 1200);
 }
 
-/** 整条消息复制：Markdown 气泡要剔除代码块复制按钮，避免把「复制」二字带进剪贴板。 */
+/** 整条消息复制：Markdown 气泡要剔除代码块外壳的顶栏（语言名与复制按钮），避免把它们带进剪贴板。 */
 function bubblePlainText(msg) {
   const bubble = msg.querySelector('.chat-msg__bubble');
   if (!bubble) return '';
   if (!bubble.classList.contains('chat-markdown')) return bubble.textContent || '';
   const clone = bubble.cloneNode(true);
-  clone.querySelectorAll('[data-copy-code]').forEach((n) => n.remove());
+  clone.querySelectorAll('.chat-code__bar, [data-copy-code]').forEach((n) => n.remove());
   return clone.textContent || '';
 }
 
@@ -618,7 +766,7 @@ function addContextNote(context) {
   el.textContent = `上下文 · ${context.kind === 'dir' ? `${context.path}/` : context.path}`;
   el.title = '本轮消息携带的当前工作区';
   $('#chat-messages').appendChild(el);
-  scrollBottom();
+  follow();
 }
 
 function addUser(text, cut) { return buildMessage('user', text, cut); }
@@ -638,6 +786,7 @@ async function onChatAction(e) {
 
   if (act === 'copy') {
     const ok = await copyText(text);
+    flashCopy(btn, ok);
     toast(ok ? '已复制' : '复制失败：剪贴板不可用', ok ? 'success' : 'error', 1400);
     return;
   }
@@ -689,6 +838,8 @@ async function undoMessage(msg) {
   if (!document.querySelector('#chat-messages .chat-msg')) {
     $('#chat-messages').innerHTML = EMPTY_HINT;
   }
+  unread = false;
+  syncJump();
   toast('已撤回', 'success', 1200);
 }
 
@@ -697,37 +848,91 @@ function argsSummary(args) {
   return s.length > 90 ? `${s.slice(0, 90)}…` : s;
 }
 
+const TOOL_RESULT_LIMIT = 4000;
+const STEP_STATUS_TEXT = { run: '运行中', wait: '等待确认', ok: '已完成', err: '失败' };
+
+function spanOf(className, text) {
+  const node = document.createElement('span');
+  node.className = className;
+  if (text != null) node.textContent = String(text);
+  return node;
+}
+
+function setToolStepStatus(step, status) {
+  step.classList.remove('chat-step--run', 'chat-step--wait', 'chat-step--ok', 'chat-step--err');
+  step.classList.add(`chat-step--${status}`);
+  const mark = step.querySelector('.chat-step__status');
+  if (mark) mark.textContent = STEP_STATUS_TEXT[status] || status;
+}
+
+function stepBlock(label, text, modifier = '') {
+  const block = document.createElement('div');
+  block.className = modifier ? `chat-step__block chat-step__block--${modifier}` : 'chat-step__block';
+  block.appendChild(spanOf('chat-step__label', label));
+  const pre = document.createElement('pre');
+  pre.className = 'chat-step__pre';
+  pre.textContent = text;
+  block.appendChild(pre);
+  return block;
+}
+
+/** 工具返回值可能是任意 JSON：转成可读文本；过长的截断，避免一条结果撑爆面板。 */
+function resultText(value) {
+  let text = '';
+  if (typeof value === 'string') text = value;
+  else if (value != null) {
+    try { text = JSON.stringify(value, null, 2); } catch { text = String(value); }
+  }
+  if (text.length <= TOOL_RESULT_LIMIT) return text || '（无返回内容）';
+  return `${text.slice(0, TOOL_RESULT_LIMIT)}\n…（结果过长，已截断；共 ${text.length} 字符）`;
+}
+
+/** 工具步骤是一条可折叠的记录：运行中展开显示参数，结束后自动收起为摘要，点击可展开看结果。 */
 function addToolStep(ev, status = 'run') {
   firstHintRemoved();
   let el = $(`.chat-step[data-id="${CSS.escape(ev.id)}"]`);
   if (el) {
-    el.className = `chat-step chat-step--${status}`;
-    scrollBottom();
+    setToolStepStatus(el, status);
+    follow();
     return;
   }
-  el = document.createElement('div');
+  el = document.createElement('details');
   el.className = `chat-step chat-step--${status}`;
   el.dataset.id = ev.id;
-  el.innerHTML = `
-    <span class="chat-step__status"></span>
-    <span class="chat-step__name">${escapeHtml(ev.name)}</span>
-    <span class="chat-step__args" title="${escapeHtml(JSON.stringify(ev.arguments || {}))}">${escapeHtml(argsSummary(ev.arguments))}</span>`;
+  el.open = true;
+
+  const summary = document.createElement('summary');
+  summary.className = 'chat-step__summary';
+  summary.title = '展开 / 收起这一步';
+  summary.appendChild(spanOf('chat-step__caret', '▸'));
+  summary.appendChild(spanOf('chat-step__status', STEP_STATUS_TEXT[status] || status));
+  summary.appendChild(spanOf('chat-step__name', ev.name));
+  const brief = spanOf('chat-step__args', argsSummary(ev.arguments));
+  brief.title = JSON.stringify(ev.arguments || {});
+  summary.appendChild(brief);
+
+  const detail = document.createElement('div');
+  detail.className = 'chat-step__detail';
+  detail.appendChild(stepBlock('参数', JSON.stringify(ev.arguments || {}, null, 2)));
+  el.append(summary, detail);
+
   $('#chat-messages').appendChild(el);
-  scrollBottom();
+  follow();
 }
 
 function updateToolStep(ev) {
   const el = $(`.chat-step[data-id="${CSS.escape(ev.id)}"]`);
   if (!el) return;
-  el.classList.remove('chat-step--run', 'chat-step--wait');
-  el.classList.add(ev.ok ? 'chat-step--ok' : 'chat-step--err');
-  if (!ev.ok && ev.error) {
-    const err = document.createElement('span');
-    err.className = 'chat-step__error';
-    err.textContent = ev.error;
-    el.appendChild(err);
+  const detail = el.querySelector('.chat-step__detail');
+  if (detail) {
+    // 同一步骤再次执行时只保留最近一次的结果
+    detail.querySelectorAll('.chat-step__block--result, .chat-step__block--bad').forEach((node) => node.remove());
+    if (!ev.ok && ev.error) detail.appendChild(stepBlock('错误', ev.error, 'bad'));
+    else if (ev.data !== undefined) detail.appendChild(stepBlock('结果', resultText(ev.data), 'result'));
   }
-  scrollBottom();
+  setToolStepStatus(el, ev.ok ? 'ok' : 'err');
+  el.open = false;   // 结束后自动收起为一行摘要
+  follow();
 }
 
 /* ------------------------------------------------------------------ 界面意图 */
@@ -842,7 +1047,7 @@ async function run(body) {
       bubble.classList.add('is-streaming');
       if (!bubble.classList.contains('chat-markdown')) bubble.textContent = assistantText;
     }
-    if (isNearBottom()) scrollBottom();
+    follow();
     scheduleRender();
   };
 
@@ -857,7 +1062,7 @@ async function run(body) {
     assistantText = text;
     const bubble = assistantEl.querySelector('.chat-msg__bubble');
     if (bubble && !bubble.classList.contains('chat-markdown')) bubble.textContent = text;
-    if (isNearBottom()) scrollBottom();
+    follow();
     scheduleRender();
   };
 

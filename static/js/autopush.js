@@ -133,7 +133,7 @@ function renderBindHint(info) {
     return;
   }
   if (!info.repo) {
-    el.textContent = 'vault 还没初始化 git 仓库，请先在「文件与快照」里开启 git 快照';
+    el.textContent = 'vault 还没初始化 git 仓库，请先在「设置 → 快照」里开启 git 快照';
     el.dataset.tone = 'warn';
     return;
   }

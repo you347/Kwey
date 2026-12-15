@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from app.duty.recipes import PROPOSAL_TTL_SECONDS, DutyDefinition
+from app.duty.recipes import DEFAULT_LIMITS, PROPOSAL_TTL_SECONDS, DutyDefinition
 
 logger = logging.getLogger("kwey.duty")
 
@@ -185,6 +185,13 @@ class DutyStore:
                     now,
                 ),
             )
+            # 「曾经启用过」：一旦置为启用就记住，之后停用也不清（用于前端只对首次启用做计费确认）
+            if data.get("enabled"):
+                self._c().execute(
+                    "INSERT INTO meta(key, value) VALUES (?, '1')"
+                    " ON CONFLICT(key) DO UPDATE SET value = '1'",
+                    (f"ever_enabled:{data['duty_id']}",),
+                )
             self._c().commit()
         return self.get_definition(str(data["duty_id"]))  # type: ignore[return-value]
 
@@ -202,15 +209,26 @@ class DutyStore:
             ).fetchall()
         return [self._definition_row(row) for row in rows]
 
-    @staticmethod
-    def _definition_row(row: sqlite3.Row) -> Dict[str, Any]:
+    def _ever_enabled(self, duty_id: str, enabled: bool) -> bool:
+        if enabled:
+            return True
+        row = self._c().execute(
+            "SELECT value FROM meta WHERE key = ?", (f"ever_enabled:{duty_id}",)
+        ).fetchone()
+        return bool(row and str(row["value"]) == "1")
+
+    def _definition_row(self, row: sqlite3.Row) -> Dict[str, Any]:
+        duty_id = str(row["duty_id"])
+        stored_limits = {k: int(v) for k, v in dict(_json_load(row["limits"], {})).items()}
         return {
-            "duty_id": row["duty_id"],
+            "duty_id": duty_id,
             "recipe": row["recipe"],
             "enabled": bool(row["enabled"]),
+            "ever_enabled": self._ever_enabled(duty_id, bool(row["enabled"])),
             "scope": list(_json_load(row["scope"], [])),
             "schedule": dict(_json_load(row["schedule"], {})),
-            "limits": {k: int(v) for k, v in dict(_json_load(row["limits"], {})).items()},
+            # 旧库里的定义可能缺少后来新增的预算键：读时补默认值，写回时自然补齐
+            "limits": {**DEFAULT_LIMITS, **stored_limits},
             "config_version": int(row["config_version"]),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],

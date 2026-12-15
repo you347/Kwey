@@ -1,9 +1,9 @@
 /* 文件树：渲染 + 新建/改名/移动/删除（走 API，WS 事件即时同步，P0-7）。
  * 行内悬浮按钮与右键菜单共用同一组动作函数。 */
 
-import { api, reportError } from './api.js';
+import { api, reportError, fetchAuthedBlobUrl } from './api.js';
 import { state, emit, on } from './state.js';
-import { toast, confirmDialog, copyPath, $, escapeHtml } from './utils.js';
+import { toast, confirmDialog, copyPath, $, escapeHtml, placeBeside, animateHeight } from './utils.js';
 import { askText } from './dialog.js';
 import { showContextMenu } from './contextmenu.js';
 import { scanUnreviewed, invalidate } from './provenance.js';
@@ -33,8 +33,58 @@ function thumbUrl(path) {
   return '/api/preview/thumb?path=' + encodeURIComponent(path);
 }
 
+/* 被截断的文件名：悬停时用气泡显示完整路径，靠近窗口边缘时自动翻到另一侧。
+   文件名显示完整时不弹气泡，沿用 name 上的原生 title。 */
+let nameTip = null;
+let nameTipTimer = null;
+
+function hideNameTip() {
+  clearTimeout(nameTipTimer);
+  nameTipTimer = null;
+  if (!nameTip) return;
+  nameTip.remove();
+  nameTip = null;
+}
+
+function initNameTips() {
+  const entering = (e) => e.target.closest('.tree-row__name');
+  const leaving = (el, e) => !el || el === e.relatedTarget || el.contains(e.relatedTarget);
+  treeEl.addEventListener('pointerover', (e) => {
+    const name = entering(e);
+    if (leaving(name, e)) return;
+    hideNameTip();
+    if (name.scrollWidth <= name.clientWidth) return;  // 没有被截断：继续用原生 title
+    // 气泡显示期间去掉原生 title，避免两个提示叠在一起；移开后在 pointerout 里恢复
+    name.removeAttribute('title');
+    nameTipTimer = setTimeout(() => {
+      nameTipTimer = null;
+      if (!name.isConnected || name.scrollWidth <= name.clientWidth) return;
+      const tip = document.createElement('div');
+      tip.className = 'tree-name-tip';
+      tip.setAttribute('role', 'tooltip');
+      tip.textContent = name.closest('.tree-row').dataset.path;
+      document.body.appendChild(tip);
+      placeBeside(tip, name, { side: 'bottom', align: 'start', gap: 4, pad: 8 });
+      tip.classList.add('is-visible');
+      nameTip = tip;
+    }, 200);
+  });
+  treeEl.addEventListener('pointerout', (e) => {
+    const name = entering(e);
+    if (leaving(name, e)) return;
+    hideNameTip();
+    const path = name.closest('.tree-row')?.dataset.path;
+    if (path && !name.title) name.title = path;
+  });
+  // 点击、滚动、窗口尺寸变化之后气泡会脱离它所指的那一行，直接收起
+  treeEl.addEventListener('pointerdown', hideNameTip, true);
+  document.addEventListener('scroll', hideNameTip, true);
+  window.addEventListener('resize', hideNameTip);
+}
+
 export function initFiletree() {
   treeEl = $('#filetree');
+  initNameTips();
   const filterBtn = $('#btn-unreviewed-filter');
   if (filterBtn) filterBtn.addEventListener('click', () => toggleUnreviewedFilter());
   on('provenance-updated', ({ path } = {}) => {
@@ -162,6 +212,7 @@ function renderTreeError(err) {
 
 function renderCurrentTree() {
   if (!treeEl) return;
+  hideNameTip();
   treeEl.innerHTML = '';
   if (!lastTree.length) {
     treeEl.innerHTML = `
@@ -217,11 +268,16 @@ function renderNodes(nodes, container, filtered = false) {
       thumb.className = 'tree-row__thumb';
       thumb.loading = 'lazy';
       thumb.alt = '';
-      thumb.src = thumbUrl(node.path);
-      thumb.addEventListener('error', () => {
+      const fallbackIcon = () => {
         iconEl.classList.remove('tree-row__icon--thumb');
         iconEl.innerHTML = icon('i-file');
-      }, { once: true });
+      };
+      thumb.addEventListener('error', fallbackIcon, { once: true });
+      fetchAuthedBlobUrl(thumbUrl(node.path)).then((url) => {
+        if (!thumb.isConnected) { URL.revokeObjectURL(url); return; }
+        thumb.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+        thumb.src = url;
+      }).catch(fallbackIcon);
       iconEl.appendChild(thumb);
     } else {
       iconEl.innerHTML = icon(node.type === 'dir'
@@ -297,20 +353,18 @@ function renderNodes(nodes, container, filtered = false) {
 }
 
 function toggleDir(path, childrenEl, iconEl) {
-  if (expandedDirs.has(path)) {
-    expandedDirs.delete(path);
-    childrenEl.classList.remove('is-expanding');
-    childrenEl.classList.add('collapsed');
-    iconEl.innerHTML = icon('i-folder');
-  } else {
-    expandedDirs.add(path);
-    childrenEl.classList.remove('collapsed');
-    // 展开动画只由 toggle 触发，整树重绘时不闪
-    childrenEl.classList.remove('is-expanding');
+  const open = !expandedDirs.has(path);
+  if (open) expandedDirs.add(path);
+  else expandedDirs.delete(path);
+  // 高度过渡：收起时等过渡结束再加回 .collapsed（折叠的目录仍然不占布局）
+  animateHeight(childrenEl, open, () => childrenEl.classList.toggle('collapsed', !open));
+  // 展开时的淡入只由 toggle 触发，整树重绘时不闪
+  childrenEl.classList.remove('is-expanding');
+  if (open) {
     void childrenEl.offsetWidth;
     childrenEl.classList.add('is-expanding');
-    iconEl.innerHTML = icon('i-folder-open');
   }
+  iconEl.innerHTML = icon(open ? 'i-folder-open' : 'i-folder');
 }
 
 /* ------------------------------------------------------------------ 共享动作（悬浮按钮 + 右键菜单） */

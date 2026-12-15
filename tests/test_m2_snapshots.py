@@ -192,12 +192,14 @@ def test_disabled_service_is_noop(vault_dir: Path):
 
 
 # ------------------------------------------------------------------ HTTP 端点冒烟
-def test_http_endpoints(vault):
+def test_http_endpoints(vault, auth_overrides):
     """用自建 app 挂载本 router（不依赖 server.py 接线），验证统一响应与 confirm 校验。"""
     # 接线后快照默认关闭（不擅自 git init 用户 vault），本用例显式开启
     vault.config.set({"snapshots": {"enabled": True, "auto_commit": True}})
     app = FastAPI()
     app.include_router(routes_history.router)
+    # 回滚是写接口，带写令牌校验；与 conftest 的 client 一样用覆盖层跳过
+    auth_overrides(app)
 
     svc = deps.require_snapshots()
     rel = "接口测试.md"
@@ -222,3 +224,29 @@ def test_http_endpoints(vault):
         r = c.post("/api/history/rollback", json={"hash": h, "path": rel, "confirm": True})
         assert r.status_code == 200 and r.json()["code"] == 0
         assert r.json()["data"]["saved_commit"]
+
+
+def test_enable_snapshots_from_settings_api_takes_effect_immediately(client, vault):
+    """设置页开启快照后无需重启：之后每次保存都落一条历史记录，/api/history 立即可读。"""
+    assert client.get("/api/history/log").json()["data"] == []  # 默认关闭，也还没有仓库
+    assert not (vault.paths.root / ".git").exists()
+
+    enabled = client.put("/api/settings", json={"snapshots": {"enabled": True, "auto_commit": True}})
+    assert enabled.status_code == 200
+
+    path = "快照/即时生效.md"
+    assert client.post("/api/note", json={"path": path, "content": "第一版"}).status_code == 200
+    assert client.put("/api/note", json={"path": path, "content": "第二版"}).status_code == 200
+
+    status = client.get("/api/history/status").json()["data"]
+    assert status["available"] is True and status["repo"] is True and status["count"] == 2
+    log = client.get("/api/history/log").json()["data"]  # 最新在前
+    assert [item["message"] for item in log] == [f"update: {path}", f"create: {path}"]
+    first = client.get("/api/history/show", params={"hash": log[-1]["hash"], "path": path})
+    assert first.status_code == 200
+    assert "第一版" in first.json()["data"] and "第二版" not in first.json()["data"]
+
+    # 关掉自动提交后，保存不再产生新的历史记录
+    client.put("/api/settings", json={"snapshots": {"enabled": True, "auto_commit": False}})
+    client.put("/api/note", json={"path": path, "content": "第三版"})
+    assert client.get("/api/history/status").json()["data"]["count"] == 2

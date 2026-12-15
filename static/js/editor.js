@@ -160,7 +160,7 @@ export async function createEditor(container, onInput) {
   async function fetchTagHints(query) {
     try {
       if (!tagNames) {
-        if (!tagLoading) tagLoading = api.get('/api/tags');
+        if (!tagLoading) tagLoading = api.get('/api/graph/tags');
         tagNames = flattenTags(await tagLoading);
       }
       if (hintMode !== 'tag') return;
@@ -231,11 +231,19 @@ export async function createEditor(container, onInput) {
       return cm ? cm.getValue() : ta.value;
     },
 
-    setValue(text) {
+    /**
+     * 替换全部内容。默认同时清空撤销历史：CodeMirror 会把 setValue 记成一次改动，
+     * 不清的话刚打开的笔记按一次 Ctrl+Z 就把整篇正文撤掉（随后自动保存会写盘）。
+     * 只有「用户改动之后回写、且应当可以撤销」的场景（CSV 表格切回源码）才传
+     * keepHistory 保留撤销栈。
+     */
+    setValue(text, { keepHistory = false } = {}) {
       suppressInput = true;
       try {
-        if (cm) cm.setValue(text || '');
-        else { ta.value = text || ''; updateGutter(); }
+        if (cm) {
+          cm.setValue(text || '');
+          if (!keepHistory) cm.clearHistory();
+        } else { ta.value = text || ''; updateGutter(); }
       } finally {
         suppressInput = false;
       }
@@ -387,8 +395,8 @@ export function getValue() {
   return main ? main.getValue() : '';
 }
 
-export function setValue(text) {
-  if (main) main.setValue(text);
+export function setValue(text, options) {
+  if (main) main.setValue(text, options);
 }
 
 export function insertText(text) {

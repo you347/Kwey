@@ -17,6 +17,8 @@ let commandMap = new Map();
 let prefixes = [];
 let mountEl = null;
 let ready = false;
+let vaultOpen = false; // 知识库打开后由 app.js 调用 markVaultOpen()，此后才向清单接口发请求
+const TOKEN_KEY = 'kwey.agent.token'; // 与 api.js / app.js 共用的本地令牌键
 
 function rebuildLookup() {
   commandMap = new Map();
@@ -47,15 +49,29 @@ export function getState() {
   return { catalog, coreOnly, disabled: [...disabled], ready };
 }
 
+/** 清单接口要求知识库已打开（否则 400）并带访问令牌（否则 401）：条件不具备时不发请求。 */
+function canFetch() {
+  if (!vaultOpen) return false;
+  try { return Boolean(localStorage.getItem(TOKEN_KEY)); } catch { return false; }
+}
+
+/** 知识库已打开：由 app.js 在访问令牌就绪之后调用，随后拉取一次清单。切换知识库后可重复调用。 */
+export function markVaultOpen() {
+  vaultOpen = true;
+  return refreshExtensions();
+}
+
 export async function refreshExtensions() {
-  try {
-    const data = await api.get('/api/extensions');
-    catalog = Array.isArray(data.catalog) ? data.catalog : [];
-    coreOnly = Boolean(data.core_only);
-    disabled = new Set(Array.isArray(data.disabled) ? data.disabled : []);
-    ready = true;
-  } catch {
-    // 未打开 vault / token 尚未就绪：保持默认全启用，核心功能不受影响
+  if (canFetch()) {
+    try {
+      const data = await api.get('/api/extensions');
+      catalog = Array.isArray(data.catalog) ? data.catalog : [];
+      coreOnly = Boolean(data.core_only);
+      disabled = new Set(Array.isArray(data.disabled) ? data.disabled : []);
+      ready = true;
+    } catch {
+      // 清单暂不可用：保持默认全启用，核心功能不受影响
+    }
   }
   rebuildLookup();
   if (mountEl) renderCard(mountEl);
@@ -64,11 +80,13 @@ export async function refreshExtensions() {
 }
 
 export async function setCoreOnly(value) {
+  if (!canFetch()) return getState();
   await api.put('/api/extensions', { core_only: Boolean(value) });
   return refreshExtensions();
 }
 
 export async function setEnabled(id, value) {
+  if (!canFetch()) return getState();
   const next = new Set(disabled);
   if (value) next.delete(id);
   else next.add(id);
@@ -84,6 +102,7 @@ function checkRow(labelText, checked, onChange, description, inputId) {
   input.type = 'checkbox';
   if (inputId) input.id = inputId;
   input.checked = checked;
+  input.disabled = !ready; // 清单还没取到（未打开知识库）时开关不可用，避免点了却没有效果
   input.addEventListener('change', () => {
     Promise.resolve(onChange(input.checked)).catch(() => {});
   });
@@ -105,9 +124,10 @@ function renderCard(el) {
 
   const hint = document.createElement('p');
   hint.className = 'ext-hint';
-  hint.textContent = '核心内核始终启用。开启精简模式或关闭分组只会收起命令面板入口，不影响笔记与数据。';
+  hint.textContent = '核心内核始终启用。开启精简模式或关闭某个分组，只会收起命令面板（Ctrl+P）里对应的入口；'
+    + '顶部功能区的图标和左侧面板保持不变，笔记与数据不受影响。';
   panel.appendChild(hint);
-  panel.appendChild(checkRow('精简模式：只显示核心命令', coreOnly, setCoreOnly, '', 'ext-core-only'));
+  panel.appendChild(checkRow('精简模式：命令面板只显示核心命令', coreOnly, setCoreOnly, '', 'ext-core-only'));
 
   const list = document.createElement('div');
   list.className = 'ext-list';
@@ -122,21 +142,22 @@ function renderCard(el) {
   const count = catalog.filter((c) => c.tier === 'extension').length;
   status.textContent = !ready
     ? '打开知识库后可调整扩展开关'
-    : (coreOnly ? `精简模式已开启：${count} 组扩展入口已收起` : `全部 ${count} 组扩展入口可见`);
+    : (coreOnly ? `精简模式已开启：命令面板里已收起 ${count} 组扩展入口` : `命令面板里显示全部 ${count} 组扩展入口`);
   panel.appendChild(status);
   el.appendChild(panel);
 }
 
-export async function initExtensions() {
+export function initExtensions() {
   registerSection({
     id: 'extensions',
     group: 'general',
     domId: 'extensions-section',
     order: 5,
     title: '扩展与精简模式',
-    description: '把实验性能力收进可选边界，保持日常写作界面聚焦',
+    description: '收起命令面板里的扩展入口，让日常写作界面保持聚焦',
     mount: (el) => { mountEl = el; renderCard(el); },
     refresh: () => refreshExtensions(),
   });
-  await refreshExtensions();
+  // 这里不拉清单：启动时知识库可能还没打开、令牌也未必签发，请求会得到 400 / 401。
+  // 清单改由 app.js 在两者就绪后调用 markVaultOpen() 获取；打开设置页时也会经 refresh 刷新。
 }

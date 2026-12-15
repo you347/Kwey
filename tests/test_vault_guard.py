@@ -97,3 +97,49 @@ def test_hide_subprocess_windows_patch(monkeypatch):
             subprocess.Popen._kwey_no_window = original_flag
         else:
             delattr(subprocess.Popen, "_kwey_no_window")
+
+
+def test_hide_subprocess_windows_patch_in_no_console_process(monkeypatch):
+    """非冻结包但进程本身没有控制台（pythonw / 桌面快捷方式）：同样隐藏子进程黑窗。"""
+    if sys.platform != "win32":
+        pytest.skip("仅 Windows 需要隐藏控制台窗口")
+    import main
+
+    monkeypatch.setattr(main, "is_frozen", lambda: False)
+    monkeypatch.setattr(main, "_has_console", lambda: False)
+    original_init = subprocess.Popen.__init__
+    had_flag = hasattr(subprocess.Popen, "_kwey_no_window")
+    original_flag = getattr(subprocess.Popen, "_kwey_no_window", None)
+    try:
+        main._hide_subprocess_windows()
+        assert getattr(subprocess.Popen, "_kwey_no_window", False) is True
+        assert subprocess.Popen.__init__ is not original_init
+    finally:
+        subprocess.Popen.__init__ = original_init
+        if had_flag:
+            subprocess.Popen._kwey_no_window = original_flag
+        else:
+            delattr(subprocess.Popen, "_kwey_no_window")
+
+
+def test_hide_subprocess_windows_not_patched_in_console_process(monkeypatch):
+    """源码模式 python.exe 自带控制台：子进程共享窗口，不额外 patch。"""
+    if sys.platform != "win32":
+        pytest.skip("仅 Windows 需要隐藏控制台窗口")
+    import main
+
+    monkeypatch.setattr(main, "is_frozen", lambda: False)
+    monkeypatch.setattr(main, "_has_console", lambda: True)
+    original_init = subprocess.Popen.__init__
+    had_flag = hasattr(subprocess.Popen, "_kwey_no_window")
+    original_flag = getattr(subprocess.Popen, "_kwey_no_window", None)
+    try:
+        if had_flag:
+            delattr(subprocess.Popen, "_kwey_no_window")
+        main._hide_subprocess_windows()
+        assert getattr(subprocess.Popen, "_kwey_no_window", False) is False
+        assert subprocess.Popen.__init__ is original_init
+    finally:
+        subprocess.Popen.__init__ = original_init
+        if had_flag:
+            subprocess.Popen._kwey_no_window = original_flag

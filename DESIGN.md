@@ -10,22 +10,22 @@
 | 语言 | Python 3.11+ | 主方向 |
 | 桌面壳 | pywebview（Windows 用 Edge WebView2） | Python 核心 + 系统原生 WebView 渲染前端 |
 | 本地服务 | FastAPI + uvicorn | REST + WebSocket + SSE，UI 与 Agent Link 共用同一服务 |
-| 前端 | HTML/CSS/JS（TS 可选）+ CodeMirror 6 | Obsidian 编辑器本身也是 CodeMirror；图谱用 D3.js |
+| 前端 | HTML/CSS/JS（原生 ES Module，无构建链）+ CodeMirror 5（vendored） | 图谱为自研 SVG 力导向，不依赖 D3 |
 | Markdown 解析 | markdown-it-py + python-frontmatter | wikilink/嵌入语法自己写插件 |
 | 文件监听 | watchfiles | 防抖归一，触发重索引 + 事件广播 |
 | 全文检索 | SQLite FTS5（内置 sqlite3） | BM25，支持 path:/tag: 等操作符 |
-| 向量检索 | **Chroma（chromadb）** | 与现有 agent 项目同一套向量库；embedding 默认 bge-small-zh-v1.5（本地、中文友好），留配置接口 |
+| 向量检索 | sqlite-vec（`vec0` 虚拟表，本地 ONNX embedding） | chromadb 仅作老配置兼容（装了才用）；向量未启用或不可用时 `mode=hybrid` 自动降级为纯 FTS |
 | 图存储 | SQLite 表（links/tags）+ 内存图 | 图谱渲染数据从这出 |
-| MCP | 官方 `mcp` SDK（FastMCP） | stdio / streamable-http 两种暴露方式 |
-| 快照回滚 | git（GitPython） | agent 写入前自动 commit |
-| 打包 | PyInstaller | 单 exe + WebView2 |
+| MCP | 自研最小 JSON-RPC（不依赖 `mcp` SDK） | stdio / streamable-http 两种暴露方式 |
+| 快照回滚 | git（标准库 `subprocess` 调用系统 git，不用 GitPython） | 默认关闭；开启后每次写盘自动提交，可回滚 |
+| 打包 | PyInstaller（onedir 单目录）+ Inno Setup 安装包 | WebView2 随系统 |
 
-**关键原则**：磁盘 Markdown 文件夹 = 唯一事实源；SQLite + Chroma 仅做索引，全部可重建。
+**关键原则**：磁盘 Markdown 文件夹 = 唯一事实源；SQLite + 向量库仅做索引，全部可重建。
 
 ## 二、架构分层（Python 版）
 
 ```
-pywebview 壳（前端：CodeMirror 6 / D3 / 面板）
+pywebview 壳（前端：CodeMirror 5 / 自研 SVG 图谱 / 面板）
         │ HTTP/WS
 FastAPI 本地服务
  ├─ 笔记 API（CRUD/搜索/图谱）  ← UI 调用
@@ -34,7 +34,7 @@ FastAPI 本地服务
         │
 Vault Service（统一写路径：加锁 → 写盘 → 防抖重索引 → 广播事件）
         │
-磁盘 Markdown 仓库（事实源） + SQLite 索引 + Chroma 向量库
+磁盘 Markdown 仓库（事实源） + SQLite 索引 + 向量索引（可选，可重建）
 ```
 
 ## 三、数据格式约定
@@ -164,7 +164,7 @@ Kwey 只做属性白名单：≥90% 的日常需求是「按属性筛 + 排序 +
 
 ### F1 AI 自动构建图谱
 - 场景：导入已有笔记库或日常新建笔记时，AI 自动分析内容之间的关系，生成双链、标签、MOC 索引页（Map of Content）
-- 两阶段实现（省 token）：Chroma 向量召回候选笔记对 → LLM 确认关系类型（相关/从属/时间线）→ 结构化 ops → diff 确认落盘
+- 两阶段实现（省 token）：全文检索 + 可选向量召回候选笔记对 → LLM 确认关系类型（相关/从属/时间线）→ 结构化 ops → diff 确认落盘
 - 增量模式：新笔记入库时只分析它与已有库的关系，不全库重扫
 - 卖点：Obsidian 图谱靠手动建链后被动生长，Kwey 是 AI 主动构建
 
@@ -189,7 +189,7 @@ Kwey 只做属性白名单：≥90% 的日常需求是「按属性筛 + 排序 +
 - 服务对象：内嵌整理任务、RAG 问答、外部 agent（经 MCP 以 resources / memory tools 暴露）
 
 ### F4 补充构思
-- **RAG 问答**：内置"问我库"入口，Chroma + 记忆层，答案带笔记引用（与你 agent 项目技术栈同款，成本低）
+- **RAG 问答**：内置"问我库"入口，全文检索 + 可选向量召回证据，答案带笔记引用
 - **孤儿笔记/断链体检**：定期扫描孤立笔记（无入链无出链）与失效链接，agent 建议修复或并入 MOC（与 F1 配套）
 - **知识库仪表盘**：活跃度、断链数、标签集中度、最久未复习的知识
 - **学习复习流水线**：笔记标"待复习"，简化间隔重复，agent 生成每日复习清单（贴合学生场景）

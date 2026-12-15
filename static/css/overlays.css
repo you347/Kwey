@@ -58,7 +58,7 @@
    1. 命令面板 / 搜索 / 切换器 / 模板：统一浮层壳
    --------------------------------------------------------------- */
 :is(#overlay-palette, #overlay-search, #overlay-switcher, #overlay-templates).overlay {
-  z-index: 110;
+  z-index: var(--z-overlay);
   align-items: flex-start;
   padding: clamp(44px, 13vh, 148px) 20px 24px;
   background:
@@ -363,6 +363,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 检索方式开关：输入框下方的一组分段按钮（沿用 .mode-switch 的外观）。
+   向量检索不可用时「混合检索」禁用，右侧给出启用入口。左边距让开输入框的放大镜图标。 */
+.search-modes {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  margin: 8px 18px 0 50px;
+}
+
+.search-modes .btn--mini:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.search-modes__setup {
+  color: var(--accent-fg);
+}
+
 /* 空态 / 加载中 */
 :is(#overlay-palette, #overlay-search, #overlay-switcher, #overlay-templates) .overlay__results > .panel-empty {
   margin: 4px;
@@ -405,7 +424,7 @@
    3. 应用内对话框 .dialog-overlay / .dialog
    --------------------------------------------------------------- */
 .dialog-overlay {
-  z-index: 120;
+  z-index: var(--z-dialog);
   background: var(--scrim);
   backdrop-filter: blur(10px) saturate(0.94);
   -webkit-backdrop-filter: blur(10px) saturate(0.94);
@@ -459,19 +478,20 @@
   font-size: var(--fs-sm);
   line-height: 1.65;
   white-space: pre-line;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  line-break: strict;
 }
 
+/* 标签多为中文：不做全大写、不加字距 */
 .dialog__label {
   margin-bottom: 6px;
   color: var(--text-dim);
-  font-size: calc(var(--fs-xs) - 1px);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--fs-xs);
 }
 
+/* 与界面里其他标准输入框同高（大档） */
 .dialog__input {
-  height: 38px;
+  height: var(--ctl-h-lg);
   margin-bottom: 18px;
   padding: 0 12px;
   border: 1px solid var(--border);
@@ -483,7 +503,7 @@
 
 .dialog__input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-faint);
+  box-shadow: var(--ring);
 }
 
 .dialog__actions {
@@ -492,7 +512,7 @@
 }
 
 .dialog__actions .btn {
-  min-height: 32px;
+  min-height: var(--ctl-h-lg);
   padding: 4px 16px;
   border-radius: var(--radius-md);
 }
@@ -628,6 +648,19 @@
   pointer-events: none;
 }
 
+/* 右栏展开且显示的是聊天面板时，提示条上移到输入区上方，不挡住发送按钮。
+   --chat-composer-h 是输入区的实际高度（chat.js 写入）；取不到时按默认输入区的高度估算。 */
+body:has(#rightbar:not(.collapsed) #panel-chat:not(.hidden)) .toasts {
+  bottom: calc(var(--chat-composer-h, 132px) + 22px);
+  transition: bottom var(--dur-3) var(--ease-drawer);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body:has(#rightbar:not(.collapsed) #panel-chat:not(.hidden)) .toasts {
+    transition: none;
+  }
+}
+
 .toast {
   pointer-events: auto;
   display: flex;
@@ -659,9 +692,9 @@
   height: 18px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 17%, transparent);
-  color: var(--accent);
+  color: var(--accent-fg);
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   line-height: 1;
 }
@@ -698,7 +731,7 @@
    6. 链接悬浮卡 .link-card（含断链态）
    --------------------------------------------------------------- */
 .link-card {
-  z-index: 140;
+  z-index: var(--z-popover);
   min-width: 190px;
   max-width: min(340px, calc(100vw - 24px));
   padding: 12px 14px;
@@ -780,7 +813,7 @@
    7. [[ 双链补全 .link-hint：与浮层同源，更轻量
    --------------------------------------------------------------- */
 .link-hint {
-  z-index: 150;
+  z-index: var(--z-popover);
   width: 300px;
   max-height: 240px;
   padding: 5px;

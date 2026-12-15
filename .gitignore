@@ -29,6 +29,7 @@ pytest_*.txt
 
 # 工具 / IDE 配置与探测产物（磁盘保留，仅不入库；不随应用代码一起提交）
 .arts/
+.zwork/
 .security/
 .specs/
 .codeartsdoer/

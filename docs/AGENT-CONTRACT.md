@@ -112,6 +112,12 @@ REST + SSE 两条成熟通道，新增线缆协议只增加维护面，不增加
 | `kwey.capture` | 快速捕获进收件箱（`inbox/`） | `text`（≤50000 字） | `title` 缺省取首行，`tags` ≤10 个 | `create` |
 | `kwey.session.distill` | 标准会话输入 → 六类槽位待审草案（只写 `.kwey/session` 控制文件，幂等） | `payload`（标准对象，§2.6） | 无 | `create` |
 
+笔记写接口（`kwey.create` / `kwey.write`，以及界面用的 `POST` / `PUT /api/note`）**不会**自动拆分
+`content` 开头的 `---` 属性块：`content` 原样写入正文，写在里面的属性不会生效。属性必须通过
+单独的 `frontmatter` 参数传入，它是**整体替换**而非逐字段合并；更新已有笔记时，新属性块里
+缺少 `created` 会沿用原值（`updated` 每次保存自动刷新），`frontmatter` 不传则保留磁盘上的
+现有属性。
+
 ### 2.4 管理工具（1）
 
 统一元数据：`permission=admin`，`side_effect=irreversible`。
@@ -337,7 +343,14 @@ auto_commit 挂钩独立读配置，快照失败不阻断写盘。
 | `GET /api/agent/events` | read | SSE 事件流（EventBus 跨线程投递） |
 | `POST /api/agent/tokens` | admin | issue / revoke / list |
 | `GET /api/history/status`、`/log`、`/show` | 会话 | 快照状态 / 时间线 / 历史原文 |
-| `POST /api/history/rollback` | 会话 | confirm=true 闸门 + `deps.require_snapshots().rollback` |
+| `POST /api/history/rollback` | write | confirm=true 闸门 + `deps.require_snapshots().rollback` |
+
+除健康检查、`/api/agent/bootstrap`（取令牌）、`/api/vault/open` 等少数端点外，`/api/*` 的
+写操作（POST / PUT / PATCH / DELETE）都要求写令牌：无令牌返回 401，读令牌返回 403；
+例外端点及其理由以 `app/api/guard.py` 的 `WRITE_ROUTES_WITHOUT_TOKEN` 为准。
+读操作（GET）同样要求读令牌（只读及以上）：无令牌返回 401；仅在打开知识库前需要可用的 `/api/health`、`/api/vaults/recent` 保持开放，清单见同文件的 `READ_ROUTES_WITHOUT_TOKEN`。
+用 POST 传参的只读接口（`/api/views/query`、`/api/image/ocr`）要求只读令牌（read），
+清单见同文件的 `READ_ROUTES_VIA_POST`。
 
 统一响应 `{"code":0,"data":...,"message":"ok"}`；错误经 server.py 异常处理器包装。
 

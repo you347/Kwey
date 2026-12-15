@@ -127,6 +127,38 @@ class TestDefinitionsAndRuns:
         ]
         assert store.get_definition("missing") is None
 
+    def test_ever_enabled_survives_disable(self, store_env):
+        store, _clock = store_env
+        store.save_definition(normalize_definition("inbox_duty", enabled=True, scope="inbox"))
+        assert store.get_definition("inbox_duty")["ever_enabled"] is True
+        store.close()
+        reopened = DutyStore(store.path, clock=_clock)
+        try:
+            store2 = reopened
+            store2.save_definition(
+                normalize_definition("inbox_duty", enabled=False, scope="inbox", config_version=2)
+            )
+            saved = store2.get_definition("inbox_duty")
+            assert saved["enabled"] is False and saved["ever_enabled"] is True
+        finally:
+            store2.close()
+
+    def test_never_enabled_default(self, store_env):
+        store, _clock = store_env
+        store.save_definition(normalize_definition("daily_brief", enabled=False))
+        assert store.get_definition("daily_brief")["ever_enabled"] is False
+
+    def test_old_limits_merge_new_defaults_on_read(self, store_env):
+        store, _clock = store_env
+        store.save_definition(normalize_definition("daily_brief"))
+        with sqlite3.connect(str(store.path)) as conn:
+            conn.execute("UPDATE duties SET limits = ? WHERE duty_id = 'daily_brief'",
+                         ('{"max_ops": 5}',))
+            conn.commit()
+        saved = store.get_definition("daily_brief")
+        assert saved["limits"]["max_ops"] == 5
+        assert saved["limits"]["max_cost_cents"] == 100
+
     def test_run_transitions(self, store_env):
         store, clock = store_env
         run = _run(store, clock)["run"]

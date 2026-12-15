@@ -13,6 +13,7 @@ import { $, $all, escapeHtml, debounce, toast } from './utils.js';
 import { registerCommand } from './palette.js';
 import { askConfirm } from './dialog.js';
 import { showContextMenu } from './contextmenu.js';
+import { attachAiChip, syncAiChips } from './ai-chip.js';
 
 export const COMMAND_ID = 'views.open';
 const LAST_SLUG = 'kwey.views.last';
@@ -225,6 +226,7 @@ function ensureDom() {
   $('#btn-bases-new', overlay).addEventListener('click', openNewDialog);
   $('#btn-bases-new2', overlay).addEventListener('click', openNewDialog);
   $('#btn-bases-ai', overlay).addEventListener('click', openAiDialog);
+  attachAiChip($('#btn-bases-ai', overlay), { mode: 'openai' });
   $('#btn-bases-def', overlay).addEventListener('click', openDefinitionDialog);
   $('#btn-bases-fields', overlay).addEventListener('click', (e) => {
     showFieldsMenu(e.currentTarget);
@@ -432,6 +434,7 @@ function renderEmpty(message) {
     ${actions}
   </div>`;
   for (const btn of $all('[data-act]', dom.content)) {
+    if (btn.dataset.act === 'ai') attachAiChip(btn, { mode: 'openai' });
     btn.addEventListener('click', () => {
       const act = btn.dataset.act;
       if (act === 'ai') openAiDialog();
@@ -840,6 +843,9 @@ function openAiDialog() {
   $('#ba-prompt', root).focus();
   $('[data-close]', root).addEventListener('click', hideModal);
   const btn = $('#ba-go', root);
+  // 「生成」要填了描述才会请求模型
+  attachAiChip(btn, { mode: 'openai', when: () => !!$('#ba-prompt', root).value.trim() });
+  $('#ba-prompt', root).addEventListener('input', syncAiChips);
   btn.addEventListener('click', async () => {
     const prompt = $('#ba-prompt', root).value.trim();
     if (!prompt) { toast('先描述一下想看的笔记', 'error'); return; }

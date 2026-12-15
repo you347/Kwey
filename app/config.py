@@ -26,7 +26,6 @@ class AppSettings:
         # 字号：按区域独立调节（px）。ui=全局，sidebar=左栏，editor=编辑+预览，chat=智能体聊天
         "fonts": {"ui": 13, "sidebar": 13, "editor": 15, "chat": 13},
         # ---- M2 Agent Link（已实现）/ M3 预留 ----
-        "agent": {"enabled": True, "provider": None},    # M2：MCP / REST / SSE / diff
         "snapshots": {"enabled": False, "auto_commit": True},  # M2：git 快照（默认关闭）
         # A2：向量检索可配置。enabled 默认关闭（零依赖开箱即用）；缺 chromadb 时自动降级纯 FTS
         "vector": {

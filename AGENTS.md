@@ -13,7 +13,7 @@
 
 | 目录 | 作用 | Agent 规则 |
 |---|---|---|
-| `.kwey/` | `index.db`（FTS5+链接图）、`settings.json`、`provider.json`；另有派生缓存 `previews/`、`ocr/` 与覆盖写自动备份 `backups/` | **禁止手工修改**。索引损坏 → 删 `index.db` 重开自动重建；设置经设置页/配置 API 修改；`backups/` 存放 docx/图片覆盖写前的原文件（每文件留 10 份），找回时复制回 vault 即可 |
+| `.kwey/` | `index.db`（FTS5+链接图）、`settings.json`、`provider.json`、`writing-stats.json`；另有派生缓存 `previews/`、`ocr/` 与覆盖写自动备份 `backups/` | **禁止手工修改**。索引损坏 → 删 `index.db` 重开自动重建；设置经设置页/配置 API 修改；`backups/` 存放 docx/图片覆盖写前的原文件（每文件留 10 份），找回时复制回 vault 即可；`writing-stats.json` 是逐日写作增量（`GET /api/pulse` 的 `daily` 来源，只统计保存时的正增量、不回填历史），不要手工编辑 |
 | `.trash/` | 回收站 | 恢复/清空走服务（REST /trash API），不手工挪文件 |
 | `.git/` | git 快照（可选，默认关闭） | 只读；回滚走 `/api/history` API |
 | `templates/` | 模板目录（不进索引） | 经模板 API 读取，不当作普通笔记 |
@@ -38,6 +38,7 @@
 | 自定义字段 | 保留不丢、不排序；写回只替换被编辑的字段 |
 
 - 新建笔记正文为空时自动生成 `# 文件名` 骨架。
+- 笔记写接口不会自动拆分 `content` 开头的 `---` 属性块，属性必须通过单独的 `frontmatter` 参数传入（整体替换，缺少 `created` 时沿用原值）。
 - 所有写（CLI / MCP / REST / UI）经 **VaultService 统一写路径**：原子写 → 自写记录 → 增量索引 → 事件广播。Agent 禁止绕过（脚本直接 `open()`/`write_text()` vault 内文件是违规操作）。
 
 ## 4. Proposal-first：先 preview 再 apply
@@ -105,7 +106,7 @@ curl -s http://127.0.0.1:<port>/api/agent/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kwey.search","arguments":{"query":"计划"}}}'
 ```
 
-**本地 UI 笔记 / 文件端点**：`/api/note*`（读取与纯渲染 read 级，创建/保存/删除 write 级）与 `/api/files/*`（全部 write 级）统一经 `guard.require_read_token` / `require_write_token`。浏览器 UI 由 `api.js` 自动注入 `X-Kwey-Token` 并在 401 时续签；CLI（`kwey_cli.py`）与 MCP stdio 直接走 `VaultService` / `registry`，不经 REST，不受影响。未打开 vault 前的 `/api/health`、`/api/agent/bootstrap`、`/api/vault/open` 保持白名单。
+**本地 UI 端点令牌**：全部 `/api/*` 读接口（GET）统一经 `guard.require_read_token` 要求 read 级及以上令牌；写接口（POST/PUT/PATCH/DELETE）要求 write 级。打开知识库前必须可用的读接口只有 `/api/health`、`/api/vaults/recent` 保持开放（`guard.READ_ROUTES_WITHOUT_TOKEN`），写接口例外见 `guard.WRITE_ROUTES_WITHOUT_TOKEN`（`/api/vault/open`、`/api/vault/inspect`、`/api/vaults/forget`）；令牌引导 `/api/agent/bootstrap` 无需令牌。`/api/note*`（读取与纯渲染 read 级，创建/保存/删除 write 级）与 `/api/files/*`（全部 write 级）同样走这一层。浏览器 UI 由 `api.js` 自动注入 `X-Kwey-Token` 并在 401 时续签（缩略图/图片预览用 `fetchAuthedBlobUrl` 带令牌取回）；CLI（`kwey_cli.py`）与 MCP stdio 直接走 `VaultService` / `registry`，不经 REST，不受影响。
 
 **跨源写入防护**：`/api/*` 的 `POST/PUT/PATCH/DELETE` 会校验 Host 与 Origin/Referer。
 Host 必须是 `127.0.0.1` / `localhost` / `[::1]` / 实际绑定主机；Origin（或仅有 Referer 时）

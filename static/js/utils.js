@@ -77,25 +77,48 @@ export function fuzzyScore(query, text) {
   return score - Math.floor(t.length / 20);
 }
 
-/** Toast 提示（退场带淡出动画）；返回元素，便于调用方提前移除。 */
-export function toast(message, type = 'info', duration = 3200) {
+/** Toast 提示（退场带淡出动画）；返回元素，便于调用方提前移除。
+ *  actions：可选的按钮列表 [{ label, primary, onClick }]，用于不打断输入的轻量询问；
+ *  点任一按钮都会先收起这条提示，再调用该按钮的 onClick。 */
+export function toast(message, type = 'info', duration = 3200, actions = null) {
   const box = document.getElementById('toasts');
   if (!box) return null;
   const kind = type === 'error' ? 'error' : (type === 'success' ? 'success' : 'info');
   const el = document.createElement('div');
   el.className = `toast toast--${kind}`;
   el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-  el.textContent = message;
+  if (Array.isArray(actions) && actions.length) {
+    const text = document.createElement('span');
+    text.className = 'toast__text';
+    text.textContent = message;
+    el.appendChild(text);
+    const bar = document.createElement('span');
+    bar.className = 'toast__actions';
+    for (const action of actions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = action.primary ? 'btn btn--mini btn--primary' : 'btn btn--mini btn--ghost';
+      btn.textContent = action.label;
+      btn.addEventListener('click', () => { leave(); if (action.onClick) action.onClick(); });
+      bar.appendChild(btn);
+    }
+    el.appendChild(bar);
+  } else {
+    el.textContent = message;
+  }
   if (!box.hasAttribute('role')) {
     box.setAttribute('role', 'region');
     box.setAttribute('aria-live', 'polite');
     box.setAttribute('aria-label', '通知');
   }
   box.appendChild(el);
-  setTimeout(() => {
+  let timer = setTimeout(leave, duration);
+  function leave() {
+    clearTimeout(timer);
+    if (el.classList.contains('toast--out')) return;
     el.classList.add('toast--out');
     setTimeout(() => el.remove(), 200);
-  }, duration);
+  }
   return el;
 }
 
@@ -168,6 +191,100 @@ export function wordCount(text) {
   const cjk = (text.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g) || []).length;
   const words = (text.replace(/[\u4e00-\u9fff\u3400-\u4dbf]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length;
   return cjk + words;
+}
+
+/**
+ * 把一个固定定位的浮层贴着锚点摆放：先试首选方向，放不下就翻到对侧，再不行换到另一条轴；
+ * 四个方向都放不下时留在首选方向并夹到窗口内。写入 left / top，并把最终方向记在 data-side 上
+ * （样式据此调整进场位移的方向）。调用前浮层必须已经渲染，可以先用 visibility: hidden 量尺寸。
+ * @param {HTMLElement} tip position: fixed 的浮层
+ * @param {HTMLElement} anchor 锚点
+ * @param {{ side?: 'right'|'left'|'bottom'|'top', align?: 'start'|'center'|'end', gap?: number, pad?: number }} [opts]
+ *   side 首选方向；align 浮层在另一条轴上与锚点的对齐方式；gap 与锚点的间距；pad 与窗口边缘的最小间距
+ * @returns {{ side: string, left: number, top: number }} 最终的方向与位置
+ */
+export function placeBeside(tip, anchor, { side = 'bottom', align = 'start', gap = 6, pad = 8 } = {}) {
+  const a = anchor.getBoundingClientRect();
+  const width = tip.offsetWidth;
+  const height = tip.offsetHeight;
+  const vw = document.documentElement.clientWidth;
+  const vh = window.innerHeight;
+  const opposite = { right: 'left', left: 'right', bottom: 'top', top: 'bottom' };
+  const sideways = side === 'left' || side === 'right';
+  const candidates = [side, opposite[side], ...(sideways ? ['bottom', 'top'] : ['right', 'left'])];
+  const place = (s) => {
+    const onSide = s === 'left' || s === 'right';
+    const main = { right: a.right + gap, left: a.left - gap - width, bottom: a.bottom + gap, top: a.top - gap - height }[s];
+    const span = onSide ? a.height : a.width;
+    const size = onSide ? height : width;
+    const start = onSide ? a.top : a.left;
+    const shift = align === 'center' ? (span - size) / 2 : (align === 'end' ? span - size : 0);
+    const cross = start + shift;
+    return onSide ? { side: s, left: main, top: cross } : { side: s, left: cross, top: main };
+  };
+  const inside = (p) => p.left >= pad && p.top >= pad && p.left + width <= vw - pad && p.top + height <= vh - pad;
+  const options = candidates.map(place);
+  const pick = options.find(inside) || options[0];
+  pick.left = Math.max(pad, Math.min(pick.left, vw - width - pad));
+  pick.top = Math.max(pad, Math.min(pick.top, vh - height - pad));
+  tip.style.left = `${Math.round(pick.left)}px`;
+  tip.style.top = `${Math.round(pick.top)}px`;
+  if (tip.dataset.side !== pick.side) tip.dataset.side = pick.side;
+  return pick;
+}
+/* ---------------- 折叠 / 展开时的高度过渡 ---------------- */
+const heightAnims = new WeakMap();
+
+/**
+ * 把一次折叠或展开变成一段高度过渡。折叠状态下元素仍用它原来的隐藏方式（例如 display: none），
+ * 所以收起的内容不占布局、也不能被 Tab 聚焦；过渡只在切换的那一刻播放。
+ * @param {HTMLElement} el 高度发生变化的外层元素
+ * @param {boolean} open true = 展开，false = 收起
+ * @param {() => void} sync 切换显示状态的函数：展开时在过渡开始前调用，收起时在过渡结束后调用
+ * @param {{ animate?: boolean, floor?: number | (() => number) }} [opts]
+ *   animate 为 false（或系统开启了「减少动效」）时不过渡，直接调用 sync；
+ *   floor 是收起后仍然保留的高度（默认 0），可以传函数（在需要时才求值）。时长与缓动取自动效令牌。
+ */
+export function animateHeight(el, open, sync, { animate = true, floor = 0 } = {}) {
+  const running = heightAnims.get(el);
+  const current = running ? el.getBoundingClientRect().height : 0;
+  if (running) {  // 过渡中途反向：从当前高度接着走，不从头播放
+    running.onfinish = null;
+    running.cancel();
+    heightAnims.delete(el);
+  }
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!animate || reduce || typeof el.animate !== 'function') { sync(); return; }
+  const root = getComputedStyle(document.documentElement);
+  const duration = parseFloat(root.getPropertyValue('--dur-2')) || 180;
+  const easing = root.getPropertyValue('--ease-out').trim() || 'ease-out';
+  const restHeight = () => (typeof floor === 'function' ? floor() : floor);
+  // 过渡期间高度由动画接管：min-height 会让元素收不到目标高度，超出部分裁掉
+  const frames = (from, to) => [
+    { height: `${from}px`, minHeight: '0px', overflow: 'clip' },
+    { height: `${to}px`, minHeight: '0px', overflow: 'clip' },
+  ];
+  if (open) {
+    sync();
+    const to = el.getBoundingClientRect().height;
+    const from = running ? current : restHeight();
+    if (to <= from + 0.5) return;
+    const anim = el.animate(frames(from, to), { duration, easing });
+    heightAnims.set(el, anim);
+    anim.onfinish = () => { if (heightAnims.get(el) === anim) heightAnims.delete(el); };
+  } else {
+    const from = running ? current : el.getBoundingClientRect().height;
+    const rest = restHeight();
+    if (from <= rest + 0.5) { sync(); return; }
+    const anim = el.animate(frames(from, rest), { duration, easing, fill: 'forwards' });
+    heightAnims.set(el, anim);
+    anim.onfinish = () => {
+      if (heightAnims.get(el) !== anim) return;
+      heightAnims.delete(el);
+      sync();
+      anim.cancel();
+    };
+  }
 }
 
 export function $(sel, root = document) { return root.querySelector(sel); }

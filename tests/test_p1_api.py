@@ -265,6 +265,19 @@ class TestSettings:
         assert data["vector"]["model"] == "bge-small-zh-v1.5"
         assert data["theme"] == "dark"
 
+    def test_agent_defaults_removed_but_old_clients_accepted(self, client):
+        # agent.enabled / agent.provider 没有读取方，不再是默认设置；
+        # 旧客户端在 PUT /api/settings 里带上它们时照常保存并回显，不报错
+        assert "agent" not in _body(client.get("/api/settings"))["data"]
+        stale = {"enabled": False, "provider": "x"}
+        data = _body(client.put("/api/settings", json={
+            "agent": stale,
+            "custom_css_enabled": True,  # 自定义主题的开关仍在使用，照常保存
+        }))["data"]
+        assert data["agent"] == stale
+        assert data["custom_css_enabled"] is True
+        assert _body(client.get("/api/settings"))["data"]["agent"] == stale
+
 
 # ---------------------------------------------------------------- 路径/参数校验
 class TestValidation:

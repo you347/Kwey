@@ -365,6 +365,36 @@ class DutyRuntime:
             return
 
     # ------------------------------------------------------------------ 生成器
+    def _model_usage(self, budget: RunBudget, prompt: str) -> Dict[str, Any]:
+        """一次模型调用的用量与费用：calls/input_chars 固定；provider 返回 usage 且有单价时估算费用。"""
+        usage: Dict[str, Any] = {"calls": 1, "input_chars": len(prompt)}
+        last = getattr(self.provider, "last_usage", None)
+        cfg = getattr(self.provider, "config", None)
+        if isinstance(last, dict):
+            try:
+                prompt_tokens = int(last.get("prompt_tokens") or 0)
+                completion_tokens = int(last.get("completion_tokens") or 0)
+            except (TypeError, ValueError):
+                prompt_tokens = completion_tokens = 0
+            if prompt_tokens or completion_tokens:
+                usage["prompt_tokens"] = prompt_tokens
+                usage["completion_tokens"] = completion_tokens
+            if isinstance(cfg, dict):
+                try:
+                    price_in = float(cfg.get("price_input_per_million") or 0)
+                    price_out = float(cfg.get("price_output_per_million") or 0)
+                except (TypeError, ValueError):
+                    price_in = price_out = 0.0
+                if (price_in > 0 or price_out > 0) and (prompt_tokens or completion_tokens):
+                    cost = round(
+                        prompt_tokens / 1_000_000 * price_in
+                        + completion_tokens / 1_000_000 * price_out,
+                        6,
+                    )
+                    usage["cost"] = cost
+                    budget.charge_cost(cost)
+        return usage
+
     def _generate(
         self,
         recipe: str,
@@ -465,12 +495,13 @@ class DutyRuntime:
             if folder in allowed and len(ops) < max_ops:
                 ops.append({"type": "move", "path": path, "target": folder})
 
+        model_usage = self._model_usage(budget, prompt)
         return {
             "ops": ops,
             "sources": paths,
             "reason": f"模型为 {len(payload)} 条收件箱笔记建议补标签/归档",
             "rule_only": False,
-            "model_usage": {"calls": 1, "input_chars": len(prompt)},
+            "model_usage": model_usage,
             "summary": {"ai": True, "backlog": candset.summary.get("backlog")},
         }
 
@@ -532,6 +563,7 @@ class DutyRuntime:
             ],
             timeout=90.0,
         )
+        model_usage = self._model_usage(budget, prompt)
         body = str(data.get("body") or "").strip()
         if not body:
             return {
@@ -539,7 +571,7 @@ class DutyRuntime:
                 "sources": [],
                 "reason": "模型未返回可用正文",
                 "rule_only": False,
-                "model_usage": {"calls": 1, "input_chars": len(prompt)},
+                "model_usage": model_usage,
                 "summary": {"output_exists": False},
             }
         max_chars = int((definition.get("limits") or {}).get("max_note_chars", 50_000))
@@ -550,7 +582,7 @@ class DutyRuntime:
             "sources": [item.path for item in candset.items if item.path],
             "reason": "模型依据最近 24 小时事实生成简报",
             "rule_only": False,
-            "model_usage": {"calls": 1, "input_chars": len(prompt)},
+            "model_usage": model_usage,
             "summary": {"output_exists": False},
         }
 

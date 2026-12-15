@@ -72,7 +72,11 @@ class TestDefinition:
         assert definition.recipe == "daily_brief"
         assert definition.enabled is True
         assert definition.config_version == 3
-        assert definition.schedule == {"kind": "daily", "time": "18:00"}
+        assert definition.schedule == {
+            "kind": "daily",
+            "time": "18:00",
+            "window": {"start": "18:00", "end": "19:00"},
+        }
         assert definition.limits["max_ops"] == 10
 
     def test_limits_can_shrink_but_not_exceed(self):
@@ -85,6 +89,14 @@ class TestDefinition:
         with pytest.raises(DutyPolicyError):
             normalize_limits("inbox_duty", {"unknown": 1})
 
+    def test_money_budget_limit(self):
+        limits = normalize_limits("inbox_duty", {"max_cost_cents": 50})
+        assert limits["max_cost_cents"] == 50
+        with pytest.raises(DutyPolicyError):
+            normalize_limits("inbox_duty", {"max_cost_cents": 0})
+        with pytest.raises(DutyPolicyError):
+            normalize_limits("inbox_duty", {"max_cost_cents": 100_001})
+
     def test_schedule_fixed_kind_and_shape(self):
         with pytest.raises(DutyPolicyError):
             normalize_definition("daily_brief", schedule={"kind": "weekly"})
@@ -93,7 +105,33 @@ class TestDefinition:
         with pytest.raises(DutyPolicyError):
             normalize_definition("daily_brief", schedule={"weekday": 1})
         weekly = normalize_definition("weekly_health", schedule={"time": "20:30", "weekday": 0})
-        assert weekly.schedule == {"kind": "weekly", "weekday": 0, "time": "20:30"}
+        # 只改时刻不传 window 时，运行时段按默认时段的时长（2 小时）跟着平移
+        assert weekly.schedule == {
+            "kind": "weekly",
+            "weekday": 0,
+            "time": "20:30",
+            "window": {"start": "20:30", "end": "22:30"},
+        }
+
+    def test_schedule_window_validation(self):
+        # 显式运行时段：时刻必须落在时段内；起止不能相同；不能有未知字段
+        custom = normalize_definition(
+            "daily_brief", schedule={"window": {"start": "17:30", "end": "19:00"}}
+        )
+        assert custom.schedule["window"] == {"start": "17:30", "end": "19:00"}
+        overnight = normalize_definition(
+            "daily_brief",
+            schedule={"time": "23:30", "window": {"start": "23:00", "end": "01:00"}},
+        )
+        assert overnight.schedule["window"] == {"start": "23:00", "end": "01:00"}
+        with pytest.raises(DutyPolicyError):
+            normalize_definition("daily_brief", schedule={"window": {"start": "20:00", "end": "21:00"}})
+        with pytest.raises(DutyPolicyError):
+            normalize_definition("daily_brief", schedule={"window": {"start": "18:00", "end": "18:00"}})
+        with pytest.raises(DutyPolicyError):
+            normalize_definition("daily_brief", schedule={"window": {"start": "18:00", "end": "19:00", "x": 1}})
+        with pytest.raises(DutyPolicyError):
+            normalize_definition("daily_brief", schedule={"window": "18:00-19:00"})
 
     def test_invalid_duty_id(self):
         with pytest.raises(DutyPolicyError):

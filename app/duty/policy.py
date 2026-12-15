@@ -108,8 +108,42 @@ def _normalize_dir(value: Any, label: str) -> str:
 
 
 # --------------------------------------------------------------------- 定义
+def _hm_minutes(text: Any, label: str) -> int:
+    value = str(text or "")
+    if not _TIME_RE.match(value):
+        raise DutyPolicyError(f"{label} 必须是 HH:MM，收到 {value!r}")
+    return int(value[:2]) * 60 + int(value[3:5])
+
+
+def _in_window(minute: int, start: int, end: int) -> bool:
+    """minute 是否落在 [start, end) 内；end <= start 表示跨午夜。"""
+    if start < end:
+        return start <= minute < end
+    return minute >= start or minute < end
+
+
+def _derive_window(time_text: str, duration_minutes: int) -> Dict[str, str]:
+    """从触发时刻和时长推出运行时段（默认时段的起点与触发时刻一致）。"""
+    start = _hm_minutes(time_text, "schedule.time")
+    end = (start + max(1, int(duration_minutes))) % 1440
+    return {"start": time_text, "end": f"{end // 60:02d}:{end % 60:02d}"}
+
+
+def schedule_window(schedule: Any) -> Dict[str, str]:
+    """取运行时段 {start, end}；旧数据缺 window 时按触发时刻推 1 小时窗口。"""
+    raw = schedule if isinstance(schedule, Mapping) else {}
+    window = raw.get("window")
+    if isinstance(window, Mapping) and window.get("start") and window.get("end"):
+        return {"start": str(window["start"]), "end": str(window["end"])}
+    time_text = str(raw.get("time") or "18:00")
+    try:
+        return _derive_window(time_text, 60)
+    except DutyPolicyError:
+        return {"start": "18:00", "end": "19:00"}
+
+
 def normalize_schedule(recipe_id: str, raw: Any) -> Dict[str, Any]:
-    """按 recipe 固定 kind 校验时间 / 星期；允许用户调整时刻。"""
+    """按 recipe 固定 kind 校验时间 / 星期 / 运行时段；允许用户调整时刻与时段。"""
     recipe = recipe_for(recipe_id)
     default = dict(recipe.default_schedule)
     if raw is None:
@@ -117,35 +151,70 @@ def normalize_schedule(recipe_id: str, raw: Any) -> Dict[str, Any]:
     if not isinstance(raw, Mapping):
         raise DutyPolicyError("schedule 必须是对象")
 
-    allowed = {"kind", "time"}
+    allowed = {"kind", "time", "window"}
     if default["kind"] == "weekly":
         allowed.add("weekday")
     unknown = set(raw) - allowed
     if unknown:
         raise DutyPolicyError(f"schedule 含未知字段: {sorted(unknown)}")
 
-    merged = dict(default)
-    for key, value in raw.items():
-        if value is not None:
-            merged[key] = value
+    base = dict(default)
+    for key in ("kind", "time", "weekday"):
+        if key in raw and raw[key] is not None:
+            base[key] = raw[key]
 
-    if merged.get("kind") != default["kind"]:
+    if base.get("kind") != default["kind"]:
         raise DutyPolicyError(
             f"职责 {recipe_id} 的调度类型固定为 {default['kind']}"
         )
-    time_text = str(merged.get("time") or "")
+    time_text = str(base.get("time") or "")
     if not _TIME_RE.match(time_text):
         raise DutyPolicyError(f"schedule.time 必须是 HH:MM，收到 {time_text!r}")
 
     if default["kind"] == "weekly":
         try:
-            weekday = int(merged.get("weekday", default.get("weekday", 6)))
+            weekday = int(base.get("weekday", default.get("weekday", 6)))
         except (TypeError, ValueError) as exc:
             raise DutyPolicyError("schedule.weekday 必须是 0-6 的整数") from exc
         if weekday < 0 or weekday > 6:
             raise DutyPolicyError("schedule.weekday 必须是 0-6 的整数")
-        merged["weekday"] = weekday
-    return merged
+        base["weekday"] = weekday
+
+    # 运行时段：显式传入则校验；只改时刻没传时段时沿用默认时段的时长并跟着平移
+    default_window = default.get("window") if isinstance(default.get("window"), Mapping) else None
+    if raw.get("window") is not None:
+        window = raw["window"]
+        if not isinstance(window, Mapping):
+            raise DutyPolicyError("schedule.window 必须是 {start, end} 对象")
+        unknown_w = set(window) - {"start", "end"}
+        if unknown_w:
+            raise DutyPolicyError(f"schedule.window 含未知字段: {sorted(unknown_w)}")
+        start_text = str(window.get("start") or "")
+        end_text = str(window.get("end") or "")
+        start_min = _hm_minutes(start_text, "schedule.window.start")
+        end_min = _hm_minutes(end_text, "schedule.window.end")
+        if start_min == end_min:
+            raise DutyPolicyError("schedule.window 的起止时间不能相同")
+        window_out = {"start": start_text, "end": end_text}
+    elif default_window is not None:
+        d_start = _hm_minutes(default_window.get("start"), "schedule.window.start")
+        d_end = _hm_minutes(default_window.get("end"), "schedule.window.end")
+        duration = d_end - d_start if d_end > d_start else 1440 - d_start + d_end
+        window_out = _derive_window(time_text, duration or 60)
+    else:
+        window_out = _derive_window(time_text, 60)
+
+    time_min = _hm_minutes(time_text, "schedule.time")
+    if not _in_window(time_min, _hm_minutes(window_out["start"], "window.start"),
+                      _hm_minutes(window_out["end"], "window.end")):
+        raise DutyPolicyError("schedule.time 必须落在运行时段 schedule.window 内")
+
+    return {
+        "kind": default["kind"],
+        "time": time_text,
+        **({"weekday": base["weekday"]} if default["kind"] == "weekly" else {}),
+        "window": window_out,
+    }
 
 
 def normalize_limits(recipe_id: str, raw: Any) -> Dict[str, int]:
@@ -230,10 +299,12 @@ class RunBudget:
     max_note_chars: int
     max_model_calls: int
     max_model_input_chars: int
+    max_cost_cents: int = 100
     ops: int = 0
     files: int = 0
     model_calls: int = 0
     model_input_chars: int = 0
+    model_cost_yuan: float = 0.0
 
     def charge_ops(self, count: int = 1) -> None:
         self.ops += int(count)
@@ -263,17 +334,28 @@ class RunBudget:
         self.model_calls += 1
         self.model_input_chars += chars
 
-    def as_dict(self) -> Dict[str, int]:
+    def charge_cost(self, cost_yuan: float) -> None:
+        """累计本轮估算模型费用（元）；超过金额预算时中止（仅在 provider 提供 usage + 单价时调用）。"""
+        self.model_cost_yuan += max(0.0, float(cost_yuan))
+        limit = max(1, int(self.max_cost_cents)) / 100.0
+        if self.model_cost_yuan > limit + 1e-9:
+            raise BudgetExceeded(
+                f"单轮模型费用超过金额预算上限 ¥{limit:.2f}（估算 ¥{self.model_cost_yuan:.4f}）"
+            )
+
+    def as_dict(self) -> Dict[str, Any]:
         return {
             "max_ops": self.max_ops,
             "max_files": self.max_files,
             "max_note_chars": self.max_note_chars,
             "max_model_calls": self.max_model_calls,
             "max_model_input_chars": self.max_model_input_chars,
+            "max_cost_cents": self.max_cost_cents,
             "ops": self.ops,
             "files": self.files,
             "model_calls": self.model_calls,
             "model_input_chars": self.model_input_chars,
+            "model_cost_yuan": round(self.model_cost_yuan, 6),
         }
 
 
@@ -285,6 +367,7 @@ def run_budget(definition: DutyDefinition | Mapping[str, Any]) -> RunBudget:
         max_note_chars=int(limits["max_note_chars"]),
         max_model_calls=int(limits["max_model_calls"]),
         max_model_input_chars=int(limits["max_model_input_chars"]),
+        max_cost_cents=int(limits.get("max_cost_cents", DEFAULT_LIMITS["max_cost_cents"])),
     )
 
 

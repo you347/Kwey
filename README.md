@@ -51,6 +51,8 @@
 
 - 设置页「Agent Link」可生成/撤销 token、配置 Provider、开关 git 快照、复制 MCP 启动命令。
 - AI / 编译 / RAG / 记忆 / 剪藏 / 收件箱 / 导入 / 自动推送 / 主题 / Agent 读写端点统一经 `guard.require_token` 分级鉴权；所有笔记写操作仍统一走 `VaultService`。
+- `/api/*` 的写操作（POST / PUT / PATCH / DELETE）统一要求写令牌：无令牌 401、读令牌 403。例外只有健康检查、`/api/agent/bootstrap`（取令牌）、`/api/vault/open` 及少数确需在打开知识库前可用的端点，清单与理由见 `app/api/guard.py` 的 `WRITE_ROUTES_WITHOUT_TOKEN`；用 POST 传参的只读接口（`/api/views/query`、`/api/image/ocr`）要求只读令牌。
+- `/api/*` 的读操作（GET）也统一要求读令牌（只读及以上）：无令牌 401。仅在打开知识库前需要可用的 `/api/health`、`/api/vaults/recent` 保持开放（`guard.READ_ROUTES_WITHOUT_TOKEN`）；`/ws/events` 仍为「带 token 严格校验、本地回环免 token」的渐进式鉴权。
 
 ### Wave A（Agent 治理与知识编译，本轮新增）
 
@@ -211,7 +213,7 @@ Kwey/
 ├── kwey.spec               # 打包配置：onedir、static/models、sqlite-vec/onnxruntime 二进制、图标
 ├── kwey_mcp.py             # MCP stdio 入口（薄封装，实现见 app/agent/mcp_stdio.py）
 ├── installer/kwey.iss      # Inno Setup 6 脚本（自定义安装位置 + 注册表已安装标记 + 卸载保留数据）
-├── tools/make_icon.py      # 生成 static/icons/kwey.ico（7 尺寸）
+├── tools/make_icon.py      # 从 kwey-appicon.svg/png 生成 static/icons/kwey.ico（7 尺寸）
 ├── models/bge-small-zh-v1.5/  # 本地 embedding 模型（ONNX，24MB，随包分发）
 ├── app/
 │   ├── config.py           # .kwey/settings.json 读写（P1 + M2 + Wave B 设置字段）
@@ -252,7 +254,7 @@ python -m pytest tests/ -m perf -v    # 仅性能基准
 
 - **docx 应用内编辑面向基础排版**：分栏、文本框、浮动图片、页眉页脚正文等复杂排版会在写回时简化或丢失（保存前自动备份原文件到 `.kwey/backups/`，可随时找回）；需要完整排版请用查看器「外部打开」走 Word/WPS。`.doc` 老格式保持只读 + 外部打开。
 - **图片编辑仅覆盖静态位图**（png/jpg/jpeg/webp/bmp/tif/tiff）；gif 动图、svg、heic/avif 不提供写回，避免动画丢失或编码缺失。OCR 为本地小模型，手写体/复杂版式识别率有限。
-- ⚠️ **值班「试跑」会真调模型、真计费**：配置了 Provider 时，值班试跑与会话蒸馏都会发起真实补全请求（按你的 endpoint 计费）。只想验证流程时，请先在设置页把 endpoint 清空——此时走规则版，不产生任何调用。质检与演示前务必确认这一点。
+- ⚠️ **值班「试跑」会真调模型、真计费**：配置了 Provider 时，值班试跑会发起真实补全请求（按你的 endpoint 计费）；会话蒸馏只做规则抽取，不调用模型。只想验证流程时，请先在设置页把 endpoint 清空——此时值班走规则版，不产生任何调用。质检与演示前务必确认这一点。
 - **值班 / 会话蒸馏的人工审批**：提案不会自动落盘。批准是两步——先返回改动清单，人确认后才签发一次性凭据并写入；凭据绑定提案 id + 版本 + 哈希，用后即废。桌面端与浏览器走同一套应用内确认框。
 - 编辑器为 **CodeMirror 5**（vendored）；`split` 指同一篇笔记的源码+预览并排；**P1-19 两篇独立笔记对照编辑已实现**：`Ctrl+Shift+S` / 工具栏分屏按钮 / 文件树与标签右键「在右屏打开」，副屏有独立标签栏、独立编辑器实例与独立保存（`splitview.js` + `tabs.paneState('secondary')`）。
 - FTS5 中文为按字切分；`/api/search?mode=hybrid` 已做 FTS+向量+链接图 RRF 融合，但默认无 `chromadb`，此时**自动降级为纯 FTS**（结果等价、返回 `data.vector.backend="null"`）。设置页「向量检索」可开启并重建索引；模型填 `hashing` 用免下载词向量，填 `bge-small-zh-v1.5` 需先装 `sentence-transformers`（首次联网下载）。
@@ -266,13 +268,13 @@ python -m pytest tests/ -m perf -v    # 仅性能基准
 - **API Key 输入框**：用可换行的 textarea（长 key 完整可见、默认圆点遮盖、可切「显示」）；设置页本地 UI 会自动 bootstrap token 并带 token 保存 Provider 配置——A4 鉴权后不带 token 会 401，已修复。
 - git 快照**默认关闭**（不擅自在用户 vault 里 `git init`）；开启后每次写盘自动提交，可用 `/api/history` 查时间线与回滚。
 - SSE `/api/agent/events` 需 `X-Kwey-Token` 头；浏览器内 UI 用 `/ws/events`（可选 `?token=`），EventSource 无法带自定义头。
-- 图谱为自研 SVG 力导向（非 D3），节点 >500 时 O(n²) 计算偏重，无缩放平移。
+- 图谱为自研 SVG 力导向（非 D3），节点 >500 时 O(n²) 计算偏重；支持滚轮缩放、拖拽平移与双击复位。
 - `templates/` 被索引忽略，模板 frontmatter 占位符须加引号（`title: "{{title}}"`）；大纲基于已落盘正文。
 - pywebview 模式依赖系统 WebView2 运行时；不可用时自动降级浏览器模式。
 
 ## 工程闸门（Phase 2 / Phase 4）
 
-- **分层测试入口**：`python tools/run_tests.py fast`（日常改动，11 个核心测试文件白名单，200 用例）、`full`（发版前全量）、`e2e`（真实浏览器）、`frontend`（静态检查 + E2E）。直接跑 `python -m pytest tests/ -q` 等价 `full`；真实浏览器 E2E 默认跳过，不影响单测速度。CI 见 `.github/workflows/ci.yml`（Windows + Linux × Python 3.11/3.12 矩阵）。
+- **分层测试入口**：`python tools/run_tests.py fast`（日常改动，12 个核心测试文件白名单）、`full`（发版前全量）、`e2e`（真实浏览器）、`frontend`（静态检查 + E2E）。直接跑 `python -m pytest tests/ -q` 等价 `full`；真实浏览器 E2E 默认跳过，不影响单测速度。CI 见 `.github/workflows/ci.yml`（Windows + Linux × Python 3.11/3.12 矩阵）。
 - **fast 提速（实测 51s → pytest 内 13.4s / 含启动总墙钟约 16s）**：`run_tests.py fast` 设置 `KWEY_FAST_FIXTURES=1`，`tests/conftest.py` 据此启用三项加速——① 预建一份含完整索引的 vault 模板，每个用例只写笔记并复制 `index.db`/`duty.db`（`open_vault()` 命中 `index_ready_at` 后只做 `restore_graph`，省掉建表与全量扫描）；② session 级复用 app 与 HTTP 客户端，省掉每用例的路由注册；③ 快速模式跳过完整 lifespan（白名单不含 WS / 生命周期用例），每个用例仍复制到**独立** `tmp_path`，磁盘隔离不变。未设该变量时 fixture 逻辑与原来完全一致。`tools/check_frontend.py` 的 73 个模块语法检查改为并发（12 workers），5.8s → 1.5s，并用故意损坏的探针验证过不漏报、不误报。
 - **Phase 3 结构**：`app/runtime_context.py` 用不可变 `VaultRuntimeContext` 原子替换整组 vault 实例（`app.state.runtime` 是永不缓存旧实例的代理）；`VaultService` 门面只保留锁/索引/事件编排，笔记、文件、富文本三组操作分别在 `app/vault/{note_ops,file_ops,doc_ops}.py`；Agent 契约框架在 `app/agent/contract.py`，30 个工具实现在 `app/agent/tools/handlers.py`，`registry.py` 只保留注册表与 `invoke` 编排。第二批：`app/duty/schema.py`（值班 DDL 与状态机常量）、`app/agent/session_distill_{text,store}.py`（会话蒸馏算法层 / 草案存储层，原文件为 11 行门面）、`static/js/duty/normalize.js`（15 个纯归一化函数）、`static/js/graph-layout.js`（13 个力导向/几何函数）、`static/js/canvas-geometry.js`（缩放、包围盒、坐标与框选纯几何）。对外签名全部不变。
 - **面板级 E2E**：`tests/e2e/test_panels.py` 对值班 / 画布 / 图谱三类重面板做「点开 → 读 DOM → 关掉」验收，并在真实浏览器里动态 import 三个抽出的前端模块直接断言纯函数结果；同时收集 `pageerror`，拆分后出现未定义引用会立即失败。

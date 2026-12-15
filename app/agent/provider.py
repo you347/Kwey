@@ -30,6 +30,10 @@ DEFAULTS: Dict[str, Any] = {
     "protocol": "openai",        # openai | http
     "timeout": 30.0,
     "max_context_chars": 12000,
+    # 模型单价（元 / 百万 token，可选）：用于估算值班每轮费用并与金额预算比较；
+    # 保持 0 表示未配置单价，只记录 token 不估算金额。
+    "price_input_per_million": 0.0,
+    "price_output_per_million": 0.0,
 }
 
 # OpenAI 协议要求的 system 提示：约束模型只输出 JSON
@@ -195,6 +199,8 @@ class AgentProvider:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
         self.config: Dict[str, Any] = self._load_config()
+        # 最近一次 chat() 的 usage（OpenAI 兼容响应含 usage 时才有值）；供值班核算金额预算。
+        self.last_usage: Optional[Dict[str, int]] = None
 
     # ------------------------------------------------------------------ config
     def _load_config(self) -> Dict[str, Any]:
@@ -223,6 +229,12 @@ class AgentProvider:
             cfg["max_context_chars"] = int(cfg["max_context_chars"])
         except (TypeError, ValueError):
             cfg["max_context_chars"] = DEFAULTS["max_context_chars"]
+        for key in ("price_input_per_million", "price_output_per_million"):
+            try:
+                value = float(cfg.get(key, 0) or 0)
+            except (TypeError, ValueError):
+                value = 0.0
+            cfg[key] = value if value >= 0 else 0.0
         return cfg
 
     @property
@@ -609,8 +621,34 @@ class AgentProvider:
             raise ProviderError("内置智能体聊天需要 openai 协议的 Provider（当前为 http）")
         url = self._chat_url()
         body = self._chat_body(messages, tools, extra_body)
+        self.last_usage = None
         raw_text = self._post(url, body, use_bearer=True, timeout=timeout)
+        self.last_usage = self._extract_usage(raw_text)
         return self._parse_chat(raw_text)
+
+    @staticmethod
+    def _extract_usage(raw_text: str) -> Optional[Dict[str, int]]:
+        """从 Chat Completions 响应里取 usage（prompt/completion/total tokens）；没有则 None。"""
+        try:
+            data = json.loads(raw_text)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        usage = data.get("usage") if isinstance(data, dict) else None
+        if not isinstance(usage, dict):
+            return None
+        result: Dict[str, int] = {}
+        for src, dst in (("prompt_tokens", "prompt_tokens"),
+                         ("completion_tokens", "completion_tokens"),
+                         ("total_tokens", "total_tokens")):
+            try:
+                value = int(usage.get(src))
+            except (TypeError, ValueError):
+                continue
+            if value >= 0:
+                result[dst] = value
+        if "prompt_tokens" not in result and "completion_tokens" not in result:
+            return None
+        return result
 
     def _chat_url(self) -> str:
         endpoint = str(self.config["endpoint"]).rstrip("/")

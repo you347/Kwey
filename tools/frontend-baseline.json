@@ -1,4 +1,81 @@
 {
+  "css": {
+    "static/css/base.css": {
+      "color": 0,
+      "duration": 12,
+      "tiny_font": 0
+    },
+    "static/css/canvas-bases.css": {
+      "color": 0,
+      "duration": 3,
+      "tiny_font": 0
+    },
+    "static/css/editor.css": {
+      "color": 0,
+      "duration": 1,
+      "tiny_font": 0
+    },
+    "static/css/editorial.css": {
+      "color": 2,
+      "duration": 16,
+      "tiny_font": 0
+    },
+    "static/css/layout.css": {
+      "color": 0,
+      "duration": 2,
+      "tiny_font": 0
+    },
+    "static/css/leibox.css": {
+      "color": 0,
+      "duration": 0,
+      "tiny_font": 0
+    },
+    "static/css/modules.css": {
+      "color": 0,
+      "duration": 0,
+      "tiny_font": 0
+    },
+    "static/css/overlays.css": {
+      "color": 0,
+      "duration": 0,
+      "tiny_font": 0
+    },
+    "static/css/panels.css": {
+      "color": 2,
+      "duration": 7,
+      "tiny_font": 0
+    },
+    "static/css/rightbar.css": {
+      "color": 0,
+      "duration": 0,
+      "tiny_font": 0
+    },
+    "static/css/settings-ui.css": {
+      "color": 0,
+      "duration": 1,
+      "tiny_font": 0
+    },
+    "static/css/shell.css": {
+      "color": 9,
+      "duration": 7,
+      "tiny_font": 0
+    },
+    "static/css/slides.css": {
+      "color": 0,
+      "duration": 0,
+      "tiny_font": 0
+    },
+    "static/css/splash.css": {
+      "color": 0,
+      "duration": 16,
+      "tiny_font": 0
+    },
+    "static/css/viewer.css": {
+      "color": 0,
+      "duration": 0,
+      "tiny_font": 0
+    }
+  },
   "per_file": {
     "static/js/agentlink.js": 1,
     "static/js/app.js": 2,

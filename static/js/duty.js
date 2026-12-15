@@ -5,9 +5,8 @@ import { str, num, timeVal, normalizeList, normalizeDuty, normalizeRuntime, norm
  * 结构：复用 inbox overlay 模式；三个页签；pending 徽标只在有实质提案时出现；
  *       紧急暂停按钮常驻面板头部。
  *
- * 后端接口尚未实现（docs/INNOVATION-PLAN.md §4.9），因此所有 HTTP 调用都集中在
- * 下面的 dutyApi 适配层，并按 §4.9 的路径与字段形状编写。对接真实后端时，
- * 只需要改适配层与 normalize* 函数，UI 不需要动。
+ * 后端接口已实现（app/api/routes_duty.py，设计见 docs/INNOVATION-PLAN.md §4.9）；
+ * 所有 HTTP 调用都集中在下面的 dutyApi 适配层，响应经 normalize* 函数归一化后再进 UI。
  *
  * 安全约定：提案正文、diff、来源、错误信息等模型/服务端文本一律通过
  * textContent 写入 DOM；禁止用 innerHTML 渲染这些文本。
@@ -16,8 +15,9 @@ import { str, num, timeVal, normalizeList, normalizeDuty, normalizeRuntime, norm
 import { api } from './api.js';
 import { emit } from './state.js';
 import { registerCommand } from './palette.js';
-import { $, $all, toast } from './utils.js';
+import { $, $all, toast, confirmDialog } from './utils.js';
 import { askText, askConfirm } from './dialog.js';
+import { aiChip } from './ai-chip.js';
 
 export const DUTY_COMMAND_ID = 'duty.open';
 const DUTY_OVERLAY_ID = 'overlay-duty';
@@ -257,6 +257,8 @@ const ACTION_LABEL = {
   link: '双链',
 };
 
+const WEEKDAY_LABEL = ['一', '二', '三', '四', '五', '六', '日'];
+
 const ROLE_LABEL = {
   input: '输入',
   write_target: '写目标',
@@ -365,8 +367,8 @@ function apiErrState(err) {
 function appendErrorState(err) {
   if (err.code === 404) {
     dom.body.appendChild(emptyState(
-      '后端尚未就绪',
-      '值班 Agent 的服务端接口（INNOVATION-PLAN §4.9）尚未实现。当前面板已按草案完成前端结构；对接后会自动显示职责、提案与运行记录。',
+      '值班数据不存在',
+      '本地服务返回 404：请求的职责或提案不存在，或当前服务版本不包含值班接口。可以重试；问题持续时请升级 Kwey。',
       '重试',
       () => loadTab({ force: true }),
     ));
@@ -437,29 +439,93 @@ function scheduleText(schedule) {
   if (!kind || kind === 'manual') return '仅手动';
   if (kind === 'daily') return `每日 ${schedule.at || schedule.time || '—'}`;
   if (kind === 'weekly') {
-    const day = schedule.weekday ?? schedule.day ?? '—';
-    return `每周 ${day} ${schedule.at || schedule.time || ''}`.trim();
+    const idx = num(schedule.weekday ?? schedule.day);
+    const day = idx == null ? '—' : (WEEKDAY_LABEL[idx] || String(idx));
+    return `每周${day} ${schedule.at || schedule.time || ''}`.trim();
   }
   return kind;
 }
 
-function limitsText(limits) {
+/** 运行时段：schedule.window = {start, end}（HH:MM，end <= start 表示跨午夜）。 */
+function scheduleWindow(schedule) {
+  if (!schedule || typeof schedule !== 'object') return null;
+  const win = schedule.window;
+  if (!win || typeof win !== 'object') return null;
+  const parse = (text) => {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(str(text));
+    if (!match) return null;
+    const value = Number(match[1]) * 60 + Number(match[2]);
+    return value >= 0 && value < 1440 ? value : null;
+  };
+  const start = parse(win.start);
+  const end = parse(win.end);
+  if (start == null || end == null || start === end) return null;
+  return { start, end };
+}
+
+/** 运行时段切成 0~1440 分钟内的连续片段（跨午夜拆成两段，供轨道画区间）。 */
+function windowSegments(schedule) {
+  const win = scheduleWindow(schedule);
+  if (!win) return [];
+  if (win.end > win.start) return [[win.start, win.end]];
+  return [[win.start, 1440], [0, win.end]];
+}
+
+function scheduleWindowText(schedule) {
+  const win = schedule && schedule.window;
+  if (!win || typeof win !== 'object' || !win.start || !win.end) return '';
+  return `${win.start}–${win.end}`;
+}
+
+/** 操作预算：每轮最多改多少项、涉及多少文件。只写后端 limits 里真实存在的字段。 */
+function opsBudgetText(limits) {
   if (!limits || typeof limits !== 'object') return '默认';
   const parts = [];
   if (limits.max_ops != null) parts.push(`≤${limits.max_ops} 项/轮`);
   if (limits.max_files != null) parts.push(`≤${limits.max_files} 文件`);
-  if (limits.max_runs_per_hour != null) parts.push(`${limits.max_runs_per_hour} 次/时`);
-  if (limits.max_model_calls != null) parts.push(`≤${limits.max_model_calls} 次模型`);
   return parts.length ? parts.join(' · ') : '默认';
 }
 
-function usageText(usage) {
+/** 模型预算：每轮的模型调用次数、输入字符数与金额上限（后端 RunBudget 的硬约束，超限即中止）。
+ *  金额上限单位是分（max_cost_cents）；后端没配模型单价或未返回 usage 时不会估算实际费用。 */
+function modelBudgetText(limits) {
+  if (!limits || typeof limits !== 'object') return '未设置';
+  const calls = num(limits.max_model_calls);
+  const chars = num(limits.max_model_input_chars);
+  const costCents = num(limits.max_cost_cents);
+  if (calls == null && chars == null && costCents == null) return '未设置';
+  const parts = [];
+  if (calls != null) parts.push(`最多 ${calls} 次调用`);
+  if (chars != null) parts.push(`输入合计 ≤${chars} 字符`);
+  if (costCents != null) parts.push(`金额上限 ¥${(costCents / 100).toFixed(2)}`);
+  return parts.join('，');
+}
+
+/** 运行记录里的模型用量，对照该职责的预算显示。后端返回了 token 与 cost 才显示对应项；
+ *  没有单价 / 没有 usage 时不估算金额。 */
+function usageText(usage, limits) {
   if (usage == null) return '';
   if (typeof usage !== 'object') return str(usage);
+  const calls = num(usage.calls);
+  const chars = num(usage.input_chars);
+  const promptTokens = num(usage.prompt_tokens);
+  const completionTokens = num(usage.completion_tokens);
+  const cost = num(usage.cost);
+  if (calls == null && chars == null && promptTokens == null && completionTokens == null && usage.cost == null) return '';
+  const maxCalls = num(limits && limits.max_model_calls);
+  const maxChars = num(limits && limits.max_model_input_chars);
+  const ratio = (used, max) => (max == null ? `${used}` : `${used}/${max}`);
   const parts = [];
-  if (usage.calls != null) parts.push(`模型 ${usage.calls} 次`);
-  if (usage.input_chars != null) parts.push(`输入 ${usage.input_chars} 字符`);
-  if (usage.usage_known === false || usage.cost == null) parts.push('费用 unknown');
+  if (calls != null) parts.push(`模型调用 ${ratio(calls, maxCalls)} 次`);
+  if (chars != null) parts.push(`模型输入 ${ratio(chars, maxChars)} 字符`);
+  if (promptTokens != null || completionTokens != null) {
+    parts.push(`token 入 ${promptTokens ?? 0} / 出 ${completionTokens ?? 0}`);
+  }
+  if (usage.cost != null) {
+    const costText = cost == null ? str(usage.cost) : `¥${cost.toFixed(4)}`;
+    const maxCents = num(limits && limits.max_cost_cents);
+    parts.push(`费用 ${costText}${maxCents != null ? ` / 上限 ¥${(maxCents / 100).toFixed(2)}` : ''}`);
+  }
   return parts.join(' · ');
 }
 
@@ -675,6 +741,8 @@ async function refreshBadge() {
     dt.paused = !!ov.runtime.paused;
     badgeFailures = 0;
     setBadgeState('ok');
+    if (dom) updateHeadStatus();
+    syncRunPolling();
     if (ov.pendingCount != null) {
       setPendingCount(ov.pendingCount);
     } else {
@@ -733,6 +801,10 @@ function stopPolling() {
 }
 
 function needsRunRefresh() {
+  // 运行记录列表已加载时以列表为准（实时）；列表还没加载过时，才看概览是否报告了活动运行。
+  // 概览不会随每次运行态变化刷新，不能让它单独决定「是否还要轮询」。
+  const runtime = dt.overview && dt.overview.runtime;
+  if (!dt.runsLoaded && runtime && (runtime.activeRunId || runtime.queueDepth > 0)) return true;
   return dt.runs.some((run) => {
     if (!run) return false;
     if (run.status === 'queued' || run.status === 'running') return true;
@@ -745,19 +817,27 @@ function needsRunRefresh() {
   });
 }
 
+/** 面板打开、没在看提案详情、且有未结束的运行 → 保持轮询；否则停。改变这些条件的地方都调它。 */
+function syncRunPolling() {
+  if (dt.open && !dt.detail && needsRunRefresh()) startRunPolling();
+  else stopRunPolling();
+}
+
 function startRunPolling() {
   if (runPollTimer || !needsRunRefresh()) return;
   runPollTimer = setInterval(() => {
-    if (!dt.open || dt.tab !== 'runs' || dt.detail || document.visibilityState !== 'visible') {
+    // 轮询覆盖全部页签：面板头部的运行态、职责页的运行条都跟着走
+    if (!dt.open || dt.detail || document.visibilityState !== 'visible') {
       stopRunPolling();
       return;
     }
-    loadRuns(null, { silent: true })
-      .catch(() => {})
-      .finally(() => {
-        if (!needsRunRefresh()) stopRunPolling();
-      });
+    loadRuns(null, { silent: true }).catch(() => {});
   }, RUN_POLL_MS);
+}
+
+/** 运行记录的状态签名：静默轮询时用来判断「有没有变化」，没变就不重绘。 */
+function runStateSignature(items) {
+  return items.map((run) => (run ? `${run.id}:${run.status}` : '')).join('|');
 }
 
 function stopRunPolling() {
@@ -800,7 +880,31 @@ function updateHeadStatus() {
   } else if (dt.tab === 'runs') {
     text = dt.runsLoaded ? `${dt.runs.length} 条` : '';
   }
+  const active = activeRunText();
+  if (active) text = text ? `${active} · ${text}` : active;
   dom.headStatus.textContent = text;
+}
+
+/** 运行态一行：以概览的 runtime.activeRunId / queueDepth 为准，概览还没到时退回运行记录列表。 */
+function activeRunText() {
+  let running = 0;
+  let queued = 0;
+  const runtime = dt.overview && dt.overview.runtime;
+  if (dt.runsLoaded) {
+    // 运行记录已加载：以它为准（试跑入队后立即准确；未完成的运行最多一页）
+    for (const run of dt.runs) {
+      if (!run) continue;
+      if (run.status === 'running') running += 1;
+      else if (run.status === 'queued') queued += 1;
+    }
+  } else {
+    running = runtime && runtime.activeRunId ? 1 : 0;
+    queued = runtime && runtime.queueDepth ? runtime.queueDepth : 0;
+  }
+  const parts = [];
+  if (running) parts.push(`${running} 个运行中`);
+  if (queued) parts.push(`${queued} 个排队中`);
+  return parts.join(' · ');
 }
 
 function proposalStatusLabel(status) {
@@ -899,6 +1003,7 @@ function renderFoot() {
 function renderDuties() {
   const ov = dt.overview;
   dom.body.appendChild(runtimeStrip(ov.runtime));
+  dom.body.appendChild(scheduleTimeline(ov.definitions));
   dom.body.appendChild(el('p', 'duty-hint',
     '职责范围是宿主读取与生成笔记的硬约束，不是给模型的建议。职责仅在 Kwey 运行期间检查；首版所有写入都需要人工批准。'));
 
@@ -919,12 +1024,20 @@ function runtimeStrip(runtime) {
   const box = el('div', 'duty-runtime');
   box.appendChild(fact('调度', runtime.paused ? '已暂停' : '可调度'));
   box.appendChild(fact('队列', `${runtime.queueDepth == null ? 0 : runtime.queueDepth} 个待运行`));
-  const model = runtime.aiReady === false ? '未配置（规则版）' : (runtime.model || '未配置（规则版）');
-  box.appendChild(fact('模型', model));
-  if (runtime.activeRunId) box.appendChild(fact('当前运行', runtime.activeRunId));
+  box.appendChild(fact('模型', modelText(runtime)));
+  if (runtime.activeRunId) {
+    const run = dt.runs.find((item) => item && item.id === runtime.activeRunId);
+    box.appendChild(fact('运行中', run ? `${recipeLabel(run.recipe)}（${runtime.activeRunId}）` : runtime.activeRunId));
+  }
   if (runtime.generation != null) box.appendChild(fact('库生成号', String(runtime.generation)));
   if (runtime.note) box.appendChild(fact('说明', runtime.note));
   return box;
+}
+
+/** 运行时实际使用的模型：后端只在配置了生成模型时返回模型名，拿不到就如实写未配置。 */
+function modelText(runtime) {
+  if (!runtime || runtime.aiReady === false || !runtime.model) return '未配置（规则版，不请求模型）';
+  return runtime.model;
 }
 
 function scopeText(def) {
@@ -935,6 +1048,89 @@ function scopeText(def) {
   return '未设置（职责不可运行）';
 }
 
+/* 调度时刻条：接口只提供每个职责的调度时点（kind / time / 星期），没有起止时段，
+   所以轨道上标的是「到点时刻」，不是运行区间。颜色按职责在列表里的序号取强调色令牌。 */
+const TIMELINE_SHADES = 3;
+
+function scheduleMinutes(schedule) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(str(schedule && schedule.time));
+  if (!match) return null;
+  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  return minutes >= 0 && minutes < 1440 ? minutes : null;
+}
+
+function timelineSwatch(def, index) {
+  const mark = el('span', `duty-timeline__mark duty-timeline__mark--${index % TIMELINE_SHADES}`);
+  mark.classList.toggle('duty-timeline__mark--weekly', !!def.schedule && def.schedule.kind === 'weekly');
+  mark.classList.toggle('duty-timeline__mark--off', !def.enabled);
+  return mark;
+}
+
+function scheduleTimeline(definitions) {
+  const box = el('section', 'duty-timeline');
+  const head = el('div', 'duty-timeline__head');
+  head.appendChild(el('span', 'duty-timeline__title', '调度时刻与运行时段'));
+  head.appendChild(el('span', 'duty-timeline__note',
+    '按本地时间标出 24 小时内各职责的到点时刻与运行时段；已启用的职责到点自动运行。'));
+  box.appendChild(head);
+
+  const track = el('div', 'duty-timeline__track');
+  track.setAttribute('aria-hidden', 'true');
+  const summary = [];
+  // 先画运行时段色带（在底层），再画到点标记
+  definitions.forEach((def, index) => {
+    const winText = scheduleWindowText(def.schedule);
+    if (winText) {
+      for (const [start, end] of windowSegments(def.schedule)) {
+        const band = el('span', `duty-timeline__range duty-timeline__range--${index % TIMELINE_SHADES}`);
+        band.style.left = `${(start / 1440) * 100}%`;
+        band.style.width = `${((end - start) / 1440) * 100}%`;
+        band.classList.toggle('duty-timeline__range--off', !def.enabled);
+        band.title = `${recipeLabel(def.recipe)} 运行时段 ${winText}`;
+        track.appendChild(band);
+      }
+    }
+  });
+  for (let hour = 0; hour <= 24; hour += 6) {
+    const tick = el('div', 'duty-timeline__tick');
+    tick.style.left = `${(hour / 24) * 100}%`;
+    tick.appendChild(el('span', 'duty-timeline__tick-label', String(hour)));
+    track.appendChild(tick);
+  }
+  // 同一时刻有多个职责时上下错开，避免标记重叠
+  const usedRows = new Map();
+  definitions.forEach((def, index) => {
+    const minutes = scheduleMinutes(def.schedule);
+    const when = scheduleText(def.schedule);
+    const winText = scheduleWindowText(def.schedule);
+    const state = def.enabled ? '已启用' : '未启用';
+    summary.push(`${recipeLabel(def.recipe)} ${when}${winText ? `（运行时段 ${winText}）` : ''}，${state}`);
+    if (minutes == null) return;   // 解析不出时刻的职责只进图例，不在轨道上标位置
+    const row = usedRows.get(minutes) || 0;
+    usedRows.set(minutes, row + 1);
+    const mark = timelineSwatch(def, index);
+    mark.style.left = `${(minutes / 1440) * 100}%`;
+    // 色带占 top 24~29px；到点标记分两行（2~12px、12~22px）错开在色带上方，互不遮挡
+    mark.style.marginTop = `${2 + (row % 2) * 10}px`;
+    mark.title = `${recipeLabel(def.recipe)} · ${when}${winText ? `，运行时段 ${winText}` : ''}（${state}）`;
+    track.appendChild(mark);
+  });
+  box.appendChild(track);
+  box.setAttribute('aria-label', `调度时刻与运行时段：${summary.join('；')}`);
+
+  const legend = el('ul', 'duty-timeline__legend');
+  definitions.forEach((def, index) => {
+    const item = el('li', 'duty-timeline__item');
+    item.appendChild(timelineSwatch(def, index));
+    const winText = scheduleWindowText(def.schedule);
+    item.appendChild(el('span', null, `${recipeLabel(def.recipe)} · ${scheduleText(def.schedule)}${winText ? ` · 时段 ${winText}` : ''}`));
+    item.appendChild(chip(def.enabled ? '已启用' : '未启用', def.enabled ? 'duty-chip--ok' : 'duty-chip--muted'));
+    legend.appendChild(item);
+  });
+  box.appendChild(legend);
+  return box;
+}
+
 function dutyCard(def) {
   const card = el('div', 'duty-card');
 
@@ -942,12 +1138,17 @@ function dutyCard(def) {
   head.appendChild(el('span', 'duty-card__title', recipeLabel(def.recipe)));
   head.appendChild(chip(def.enabled ? '已启用' : '未启用', def.enabled ? 'duty-chip--ok' : 'duty-chip--muted'));
   head.appendChild(el('span', 'duty-card__flex'));
+  // 值班运行会请求生成模型；未配置模型时退回规则扫描、不请求，也就不加标识
+  const runtime = dt.overview && dt.overview.runtime;
+  if (runtime && runtime.aiReady !== false && runtime.model) {
+    head.appendChild(aiChip(`运行时会请求生成模型，可能产生费用；预算：${modelBudgetText(def.limits)}`));
+  }
 
   const runBtn = el('button', 'btn btn--mini', '手动试跑');
   runBtn.type = 'button';
   runBtn.dataset.dutyAction = 'run';
   runBtn.dataset.id = def.id;
-  runBtn.title = '异步入队：不等待模型、不写笔记，结果只会进入提案队列';
+  runBtn.title = '试跑前会先确认模型与预算。异步入队：不等待模型、不写笔记，结果只会进入提案队列';
   runBtn.disabled = dt.unavailable;
   head.appendChild(runBtn);
 
@@ -966,7 +1167,10 @@ function dutyCard(def) {
   const facts = el('div', 'duty-facts');
   facts.appendChild(fact('范围', scopeText(def)));
   facts.appendChild(fact('时间', scheduleText(def.schedule)));
-  facts.appendChild(fact('预算', limitsText(def.limits)));
+  facts.appendChild(fact('运行时段', scheduleWindowText(def.schedule) || '未设置'));
+  facts.appendChild(fact('操作预算', opsBudgetText(def.limits)));
+  facts.appendChild(fact('模型预算', modelBudgetText(def.limits)));
+  facts.appendChild(fact('启用记录', def.everEnabled ? '曾启用过' : '从未启用'));
   facts.appendChild(fact('配置版本', def.configVersion == null ? '—' : `v${def.configVersion}`));
   card.appendChild(facts);
 
@@ -1103,6 +1307,7 @@ async function fetchDetail(id, { reset = true } = {}) {
     dt.errors.detail = null;
   }
   dt.loading.detail = true;
+  stopRunPolling();
   render();
   try {
     const detail = await dutyApi.getProposal(id);
@@ -1151,6 +1356,7 @@ function closeDetail() {
   const row = $all('.duty-row', dom.body).find((r) => r.dataset.id === id);
   if (row) row.focus({ preventScroll: false });
   else dom.tabs.find((b) => b.dataset.tab === 'proposals')?.focus();
+  syncRunPolling();
 }
 
 function renderDetail() {
@@ -1447,6 +1653,18 @@ function decisionText(res) {
  * 十一、运行记录
  * ===================================================================== */
 function renderRuns() {
+  const active = activeRunText();
+  if (active) {
+    const names = [...new Set(dt.runs
+      .filter((run) => run && (run.status === 'running' || run.status === 'queued'))
+      .map((run) => recipeLabel(run.recipe)))];
+    const runtime = dt.overview && dt.overview.runtime;
+    const box = bannerBlock(
+      `${active}：${names.join('、') || '—'}。模型：${modelText(runtime)}；运行期间每 ${RUN_POLL_MS / 1000} 秒自动刷新，结束后停止。`,
+      '');
+    box.setAttribute('role', 'status');
+    dom.body.appendChild(box);
+  }
   if (!dt.runs.length) {
     dom.body.appendChild(emptyState(
       '还没有运行记录',
@@ -1504,7 +1722,8 @@ function runRow(run) {
   if (run.trigger) bits.push(`触发 ${run.trigger}`);
   if (run.opsCount != null) bits.push(`${run.opsCount} 项操作`);
   if (run.endedAt) bits.push(`结束 ${fmtTime(run.endedAt)}`);
-  const usage = usageText(run.modelUsage);
+  const duty = findDuty(run.dutyId);
+  const usage = usageText(run.modelUsage, duty ? duty.limits : null);
   if (usage) bits.push(usage);
   if (run.errorCode) bits.push(`错误码 ${run.errorCode}`);
   meta.textContent = bits.join(' · ');
@@ -1603,6 +1822,8 @@ async function fetchRunProposalStatuses(items = []) {
 }
 
 async function loadRuns(cursor = null, { append = false, silent = false } = {}) {
+  const wasActive = needsRunRefresh();
+  const before = silent && dt.tab !== 'runs' ? runStateSignature(dt.runs) : null;
   if (!append && !silent) {
     dt.loading.runs = true;
     dt.errors.runs = null;
@@ -1628,13 +1849,19 @@ async function loadRuns(cursor = null, { append = false, silent = false } = {}) 
   } finally {
     dt.loading.runs = false;
     if (!dt.detail) {
-      // 轮询是静默整表重绘：重绘前记住焦点与滚动位置，重绘后原样还回去。
-      const keep = silent ? captureRunsFocus() : null;
-      render();
-      if (silent) restoreRunsFocus(keep);
+      // 其它页签的静默轮询：运行状态没有变化就不重绘，避免每 3 秒重建用户正在操作的卡片
+      if (before != null && runStateSignature(dt.runs) === before) {
+        updateHeadStatus();
+      } else {
+        // 轮询是静默整表重绘：重绘前记住焦点与滚动位置，重绘后原样还回去。
+        const keep = silent ? captureRunsFocus() : null;
+        render();
+        if (silent) restoreRunsFocus(keep);
+      }
     }
-    if (dt.open && dt.tab === 'runs' && !dt.detail && needsRunRefresh()) startRunPolling();
-    else stopRunPolling();
+    // 运行全部结束后同步一次概览：头部的运行态与运行条不会停在旧的「运行中」
+    if (wasActive && !needsRunRefresh()) refreshBadge().catch(() => {});
+    syncRunPolling();
   }
 }
 
@@ -1675,6 +1902,7 @@ async function loadDuties() {
   } finally {
     dt.loading.duties = false;
     render();
+    syncRunPolling();
   }
 }
 
@@ -1690,16 +1918,59 @@ function selectTab(id) {
     dt.actionError = null;
   }
   dt.tab = id;
-  if (id !== 'runs') stopRunPolling();
   render();
   loadTab({ force: dt.tab === 'proposals' && dt.proposalsLoaded });
-  if (id === 'runs' && needsRunRefresh()) startRunPolling();
+  syncRunPolling();
+}
+
+function findDuty(id) {
+  return (dt.overview && dt.overview.definitions || []).find((d) => d.id === id) || null;
+}
+
+/** 确认框里的计费事实：模型与预算都取自 GET /api/duty 的真实返回，拿不到就如实写「未配置 / 未设置」。
+ *  mode='enable' 时，即使现在没配置模型也要说明：以后配置了，运行就会把笔记内容发给模型服务。 */
+function modelSpendText(def, mode) {
+  const runtime = (dt.overview && dt.overview.runtime) || {};
+  const ready = runtime.aiReady !== false && !!runtime.model;
+  const lines = [
+    `模型：${ready ? runtime.model : '未配置（只做规则扫描，不请求模型，不产生模型费用）'}`,
+    `预算（每轮）：${modelBudgetText(def.limits)}`,
+  ];
+  if (ready) {
+    lines.push('运行时会把职责范围内的笔记内容发送给该模型服务，可能产生费用。');
+  } else if (mode === 'enable') {
+    lines.push('之后配置了生成模型，运行时就会把职责范围内的笔记内容发送给模型服务并可能产生费用。');
+  }
+  return lines.join('\n');
+}
+
+/** 启用 / 试跑前的确认。返回 true 才继续；取消不发任何写请求。 */
+async function confirmModelSpend(def, mode) {
+  const name = recipeLabel(def.recipe);
+  const win = scheduleWindowText(def.schedule);
+  const plan = `${scheduleText(def.schedule)}${win ? `，运行时段 ${win}` : ''}`;
+  const head = mode === 'enable'
+    ? `启用后「${name}」会在 Kwey 运行期间按计划自动运行（${plan}）。`
+    : `即将试跑「${name}」。任务异步入队：这里不等待模型，也不会写入笔记。`;
+  return confirmDialog(
+    `${head}\n${modelSpendText(def, mode)}\n产生的改动只会进入待审队列，由你逐条批准后才会写入笔记。`,
+    {
+      title: mode === 'enable' ? `启用${name}` : `试跑${name}`,
+      confirmText: mode === 'enable' ? '启用' : '开始试跑',
+    },
+  );
 }
 
 async function toggleDuty(id) {
-  const def = (dt.overview && dt.overview.definitions || []).find((d) => d.id === id);
+  const current = findDuty(id);
+  if (!current || dt.busy) return;
+  const next = !current.enabled;
+  // 启用 = 此后按计划反复请求模型。首次启用要确认计费；后端返回 ever_enabled 后，
+  // 曾经启用过的职责再次启用不再重复弹确认（试跑仍每次都确认）。
+  if (next && !current.everEnabled && !(await confirmModelSpend(current, 'enable'))) return;
+  // 确认框打开期间概览可能已被轮询刷新：按最新配置版本提交，避免 409
+  const def = findDuty(id);
   if (!def || dt.busy) return;
-  const next = !def.enabled;
   dt.busy = true;
   try {
     await dutyApi.updateDuty(id, {
@@ -1720,7 +1991,11 @@ async function toggleDuty(id) {
 }
 
 async function runDuty(id) {
-  const def = (dt.overview && dt.overview.definitions || []).find((d) => d.id === id);
+  const current = findDuty(id);
+  if (!current || dt.busy) return;
+  // 每次试跑前都确认模型与预算（规则版不请求模型，确认框里会如实写明）
+  if (!(await confirmModelSpend(current, 'run'))) return;
+  const def = findDuty(id);
   if (!def || dt.busy) return;
   dt.busy = true;
   try {
@@ -1728,6 +2003,8 @@ async function runDuty(id) {
     toast(`已加入运行队列${res.runId ? `（${res.runId}）` : ''}；不会立即写入笔记`, 'success');
     // 入队后必须强制重载，否则已加载过的列表看不到新任务，会停在旧的「排队中」。
     dt.runsLoaded = false;
+    // 同步概览：职责页运行条的「队列 / 运行中」与头部状态立即反映新任务
+    refreshBadge().catch(() => {});
     if (dt.tab === 'runs' && !dt.detail) await loadRuns();
     else selectTab('runs');
     if (dt.open) startRunPolling();

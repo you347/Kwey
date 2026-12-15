@@ -5,7 +5,7 @@
 #slides-overlay {
   position: fixed;
   inset: 0;
-  z-index: 190;                 /* 盖住命令面板/普通浮层，但低于 toast(200) 与开屏(210) */
+  z-index: calc(var(--z-popover) + 10);   /* 盖住命令面板与普通浮层，低于提示条(--z-toast)与开屏(--z-splash) */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -138,7 +138,7 @@ html[data-skin="aurora"] #slides-overlay .slide {
 }
 #slides-overlay .slide__body ul,
 #slides-overlay .slide__body ol { padding-left: 1.4em; }
-#slides-overlay .slide__body a { color: var(--accent); text-underline-offset: 0.18em; }
+#slides-overlay .slide__body a { color: var(--accent-fg); text-underline-offset: 0.18em; }
 #slides-overlay .slide__body hr {
   border: none;
   height: 1px;
@@ -174,7 +174,7 @@ html[data-skin="aurora"] #slides-overlay .slide {
   font-size: clamp(1.6em, 2.4em, 2.6em);
   border-bottom: none;
   padding-bottom: 0;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
 }
 #slides-overlay .slide__body:has(> h1:first-child):not(:has(> :nth-child(3))) > h1::after {
   content: "";
@@ -182,7 +182,7 @@ html[data-skin="aurora"] #slides-overlay .slide {
   width: 64px;
   height: 3px;
   margin: 0.55em auto 0;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--gradient-accent);
 }
 #slides-overlay .slide__body:has(> h1:first-child):not(:has(> :nth-child(3))) > p {
@@ -249,7 +249,7 @@ html[data-skin="aurora"] #slides-overlay .slide {
   gap: var(--sp-2);
   padding: 5px 7px;
   border: 1px solid var(--glass-border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--glass-bg);
   backdrop-filter: blur(var(--glass-blur)) saturate(1.06);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.06);
@@ -257,20 +257,20 @@ html[data-skin="aurora"] #slides-overlay .slide {
 }
 
 #slides-overlay .slides__btn {
-  width: 34px;
-  height: 34px;
+  width: var(--ctl-h-lg);
+  height: var(--ctl-h-lg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font-size: calc(var(--fs-md) + 2px);
   line-height: 1;
   cursor: pointer;
-  transition: background-color var(--dur-1) ease, color var(--dur-1) ease,
-              border-color var(--dur-1) ease, transform var(--dur-1) var(--ease-out);
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out),
+              border-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
 }
 #slides-overlay .slides__btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--bg-hover) 78%, transparent);
@@ -280,7 +280,7 @@ html[data-skin="aurora"] #slides-overlay .slide {
 #slides-overlay .slides__btn:focus-visible {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-faint);
+  box-shadow: var(--ring);
 }
 /* 首末页禁用：真 disabled（不可点、不可聚焦），仅降低不透明度做提示 */
 #slides-overlay .slides__btn:disabled {
@@ -309,7 +309,7 @@ html[data-skin="aurora"] #slides-overlay .slide {
   stroke-linejoin: round;
 }
 #slides-overlay .slides__btn--full.is-on {
-  color: var(--accent);
+  color: var(--accent-fg);
   background: var(--accent-faint);
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }

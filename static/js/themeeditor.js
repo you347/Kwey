@@ -4,6 +4,7 @@
 
 import { api, reportError } from './api.js';
 import { $, toast } from './utils.js';
+import { attachAiChip } from './ai-chip.js';
 import { registerSection } from './settings/registry.js';
 import { mountAiGenerating, destroyLeibox } from './leibox/index.js';
 
@@ -72,6 +73,8 @@ export function initThemeEditor() {
       $('#btn-theme-save').addEventListener('click', () => { save().catch(reportError); });
       $('#btn-theme-reset').addEventListener('click', () => { reset().catch(reportError); });
       $('#btn-theme-generate').addEventListener('click', () => { generate().catch(reportError); });
+      // AI 生成走 provider.chat（需要 openai 协议），未配置或非 openai 协议时不显示标识
+      attachAiChip($('#btn-theme-generate'), { mode: 'openai', note: 'AI 生成会把当前 CSS 与你的描述发给已配置的模型，可能产生费用' });
       $('#theme-ai-request').addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); generate().catch(reportError); }
       });

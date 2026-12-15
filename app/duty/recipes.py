@@ -23,6 +23,8 @@ MAX_FILES_PER_PROPOSAL = 20
 MAX_NOTE_CHARS = 50_000
 MAX_MODEL_CALLS_PER_RUN = 3
 MAX_MODEL_INPUT_CHARS = 24_000
+MAX_COST_CENTS_PER_RUN = 100_000  # ¥1000.00 硬上限（用户只能调小）
+DEFAULT_MAX_COST_CENTS = 100      # 默认每人每轮 ¥1.00 金额预算
 MAX_QUEUE = 20
 MAX_RUNS_PER_HOUR = 2
 
@@ -36,9 +38,13 @@ DEFAULT_LIMITS: Dict[str, int] = {
     "max_note_chars": MAX_NOTE_CHARS,
     "max_model_calls": MAX_MODEL_CALLS_PER_RUN,
     "max_model_input_chars": MAX_MODEL_INPUT_CHARS,
+    # 金额预算（单位：分）。模型服务返回 usage 且 provider 配了单价时换算并拦截；
+    # 没配单价 / 没返回 usage 时不估算，只保留上限用于展示。
+    "max_cost_cents": DEFAULT_MAX_COST_CENTS,
 }
 
 LIMIT_CEILINGS: Dict[str, int] = dict(DEFAULT_LIMITS)
+LIMIT_CEILINGS["max_cost_cents"] = MAX_COST_CENTS_PER_RUN
 
 
 class DutyRecipeError(ValueError):
@@ -67,7 +73,8 @@ RECIPES: Dict[str, DutyRecipe] = {
         description="扫描配置的收件箱目录，只建议补标签与移动到已有目录。",
         candidate_limit=10,
         op_types=("tag", "move"),
-        default_schedule={"kind": "daily", "time": "09:00"},
+        default_schedule={"kind": "daily", "time": "09:00",
+                          "window": {"start": "09:00", "end": "10:00"}},
         default_scope=("inbox",),
         requires_scope=True,
     ),
@@ -77,7 +84,8 @@ RECIPES: Dict[str, DutyRecipe] = {
         description="汇总最近 24 小时的笔记变化与未完成待办，生成 daily 简报提案。",
         candidate_limit=20,
         op_types=("create",),
-        default_schedule={"kind": "daily", "time": "18:00"},
+        default_schedule={"kind": "daily", "time": "18:00",
+                          "window": {"start": "18:00", "end": "19:00"}},
         default_scope=(),
         output_kind="daily",
     ),
@@ -87,7 +95,8 @@ RECIPES: Dict[str, DutyRecipe] = {
         description="复用六类知识体检，只列最重要的 ≤5 项问题；不自动修复。",
         candidate_limit=5,
         op_types=("create",),
-        default_schedule={"kind": "weekly", "weekday": 6, "time": "18:00"},
+        default_schedule={"kind": "weekly", "weekday": 6, "time": "18:00",
+                          "window": {"start": "18:00", "end": "20:00"}},
         default_scope=(),
         output_kind="report",
     ),

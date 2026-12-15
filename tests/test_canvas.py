@@ -17,9 +17,12 @@ from app.api.routes_canvas import MAX_NODES, MAX_NODE_TEXT, router as canvas_rou
 
 
 @pytest.fixture
-def canvas_client(services) -> TestClient:
+def canvas_client(services, auth_overrides) -> TestClient:
     app = FastAPI()
     app.include_router(canvas_router)
+    # 保存画布是写接口，带写令牌校验；与 conftest 的 client 一样用覆盖层跳过
+    # （真实鉴权由 test_write_auth.py 用不带覆盖层的应用验证）
+    auth_overrides(app)
     with TestClient(app) as client:
         yield client
 

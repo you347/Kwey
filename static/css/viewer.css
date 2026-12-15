@@ -31,7 +31,7 @@
   font-family: var(--font-display);
   font-size: calc(var(--fs-md) + 1px);
   font-weight: 600;
-  letter-spacing: -0.012em;
+  letter-spacing: 0;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -43,7 +43,7 @@
   min-width: 0;
   color: var(--text-dim);
   font-size: var(--fs-xs);
-  letter-spacing: 0.015em;
+  letter-spacing: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -57,9 +57,9 @@
 }
 
 .file-viewer__actions .btn {
-  border-radius: 999px;
-  min-height: calc(var(--font-ui) + 10px);
-  padding: 1px 10px;
+  border-radius: var(--radius-pill);
+  min-height: var(--ctl-h-sm);
+  padding: 0 10px;
 }
 
 .file-viewer__actions .btn--ghost { color: var(--text-secondary); }
@@ -94,7 +94,7 @@
   background: color-mix(in srgb, var(--accent-faint) 40%, transparent);
   color: var(--text-secondary);
   font-size: var(--fs-sm);
-  line-height: 1.65;
+  line-height: var(--leading-ui);
 }
 
 /* 转换出的文档：一张纸 */
@@ -108,8 +108,9 @@
   box-shadow: var(--paper-shadow);
   color: var(--text);
   font-size: var(--font-editor);
-  line-height: 1.8;
-  word-break: break-word;
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+  line-break: strict;
 }
 
 .file-viewer__doc > :first-child { margin-top: 0; }
@@ -144,7 +145,7 @@
   margin: 0 auto 14px;
   padding: 4px 6px;
   border: 1px solid var(--border-faint);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--glass-bg);
   backdrop-filter: blur(var(--glass-blur));
   -webkit-backdrop-filter: blur(var(--glass-blur));
@@ -152,7 +153,7 @@
 }
 
 .file-viewer__body > .file-viewer__imagebar { display: flex; width: fit-content; }
-.file-viewer__imagebar .btn { border-radius: 999px; border-color: transparent; }
+.file-viewer__imagebar .btn { border-radius: var(--radius-pill); border-color: transparent; }
 
 .file-viewer__zoom {
   min-width: 48px;
@@ -188,8 +189,9 @@
   margin: 0 auto;
   color: var(--text);
   font-size: var(--font-editor);
-  line-height: 1.78;
-  word-break: break-word;
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+  line-break: strict;
 }
 
 .kwey-doc h1,
@@ -197,9 +199,9 @@
 .kwey-doc h3,
 .kwey-doc h4 {
   font-family: var(--font-display);
-  line-height: 1.34;
+  line-height: var(--leading-tight);
   margin: 1.4em 0 0.55em;
-  letter-spacing: -0.012em;
+  letter-spacing: 0;
 }
 
 .kwey-doc h1 { font-size: 1.7em; font-weight: 600; }
@@ -210,7 +212,7 @@
   font-weight: 600;
   color: var(--text-secondary);
   border-left: 3px solid var(--accent);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   padding-left: 9px;
 }
 
@@ -220,7 +222,7 @@
 .kwey-doc ul,
 .kwey-doc ol { padding-left: 1.55em; margin: 0.7em 0; }
 .kwey-doc li { margin: 0.2em 0; }
-.kwey-doc li::marker { color: var(--accent); }
+.kwey-doc li::marker { color: var(--accent-fg); }
 
 .kwey-doc blockquote {
   margin: 1em 0;
@@ -237,6 +239,7 @@
   border-radius: var(--radius-md);
   padding: 13px 15px;
   overflow: auto;
+  font-family: var(--font-mono);
   line-height: 1.65;
 }
 
@@ -261,7 +264,7 @@
   background: color-mix(in srgb, var(--bg-alt) 45%, transparent);
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
-  line-height: 1.75;
+  line-height: var(--leading-body);
 }
 
 .kwey-doc__table {
@@ -324,7 +327,7 @@
   font-weight: 600;
 }
 
-.kwey-doc a { color: var(--accent); text-underline-offset: 2px; }
+.kwey-doc a { color: var(--accent-fg); text-underline-offset: 2px; }
 .kwey-doc blockquote > :first-child { margin-top: 0; }
 .kwey-doc blockquote > :last-child { margin-bottom: 0; }
 
@@ -347,7 +350,7 @@
   -webkit-backdrop-filter: blur(8px);
 }
 
-.docx-editor__toolbar .btn { border-radius: 999px; }
+.docx-editor__toolbar .btn { border-radius: var(--radius-pill); }
 
 .docx-editor__area {
   max-width: 900px;
@@ -361,12 +364,12 @@
   box-shadow: var(--paper-shadow);
   color: var(--text);
   font-size: var(--font-editor);
-  line-height: 1.8;
+  line-height: var(--leading-body);
 }
 
 .docx-editor__area:focus {
   border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
-  box-shadow: var(--paper-shadow), 0 0 0 3px var(--accent-faint);
+  box-shadow: var(--paper-shadow), var(--ring);
 }
 
 /* ---- 图片裁剪模式 ---- */
@@ -402,7 +405,7 @@
   margin-bottom: 9px;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
 }
 
 .ocr-panel__text {
@@ -415,14 +418,14 @@
   background: var(--bg);
   color: var(--text);
   font-size: var(--fs-sm);
-  line-height: 1.7;
+  line-height: var(--leading-body);
   font-family: var(--font-mono);
   box-sizing: border-box;
 }
 
 .ocr-panel__text:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-faint);
+  box-shadow: var(--ring);
 }
 
 .ocr-panel__actions {

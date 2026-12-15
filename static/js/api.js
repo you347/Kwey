@@ -1,6 +1,7 @@
 /* fetch 封装（统一 {code,data,message}）+ WS 客户端 + 自动重连。 */
 
 import { toast } from './utils.js';
+import { requestMode } from './searchmode.js';
 
 // 与 agentlink.js 共用同一个 localStorage key；此处直接读取避免模块循环依赖。
 const TOKEN_KEY = 'kwey.agent.token';
@@ -70,6 +71,9 @@ async function request(method, path, { query = null, body = undefined, form = nu
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined && v !== null) qs.set(k, v);
     }
+    // 主搜索没有指定检索方式时，按用户的选择与向量检索是否可用决定（见 searchmode.js）。
+    // 后端对 mode=hybrid 有降级保护：向量不可用时结果与纯全文检索一致。
+    if (method === 'GET' && path === '/api/search' && !qs.has('mode')) qs.set('mode', requestMode());
     const s = qs.toString();
     if (s) url += `?${s}`;
   }
@@ -100,6 +104,16 @@ async function request(method, path, { query = null, body = undefined, form = nu
     );
   }
   return out.payload.data;
+}
+
+/** 带令牌 GET 二进制内容并转成 object URL：<img>/<iframe> 等无法自定义请求头的场景用
+ *  （缩略图、图片预览）。401 时续签一次并重放，与 api.request 同策略。 */
+export async function fetchAuthedBlobUrl(path) {
+  const once = () => fetch(path, { headers: authHeaders() });
+  let res = await once();
+  if (res.status === 401 && await renewToken()) res = await once();
+  if (!res.ok) throw new ApiError(res.status, `请求失败 (${res.status})`);
+  return URL.createObjectURL(await res.blob());
 }
 
 /** 当前本地 token 注入（供流式 / 自定义 fetch 复用，与 api.request 同源）。 */

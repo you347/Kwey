@@ -4,6 +4,7 @@
 import { api, reportError } from './api.js';
 import { state, emit } from './state.js';
 import { $, escapeHtml, toast } from './utils.js';
+import { attachAiChip, syncAiChips } from './ai-chip.js';
 
 let initialized = false;
 let lastOps = [];
@@ -16,6 +17,11 @@ export function initOrganize() {
     if (e.target === $('#overlay-organize')) closeOrganize();
   });
   $('#btn-organize-preview').addEventListener('click', () => preview().catch(reportError));
+  // 「生成预演」只有走 Provider 指令时才请求模型（填了标签 / 链接是规则处理）：按输入实时切换标识
+  attachAiChip($('#btn-organize-preview'), { place: 'row', when: usesProvider });
+  for (const sel of ['#organize-tags', '#organize-link', '#organize-instruction']) {
+    $(sel).addEventListener('input', syncAiChips);
+  }
   $('#btn-organize-apply').addEventListener('click', () => apply().catch(reportError));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('#overlay-organize').classList.contains('hidden')) closeOrganize();
@@ -34,6 +40,13 @@ export function openOrganize() {
 
 export function closeOrganize() {
   $('#overlay-organize').classList.add('hidden');
+}
+
+/** 这次「生成预演」会不会请求模型：与 buildBody 的分支一致（有标签 / 链接走规则，否则看指令）。 */
+function usesProvider() {
+  const tagged = $('#organize-tags').value.split(/[,，]/).some((s) => s.trim());
+  const linked = !!$('#organize-link').value.trim();
+  return !tagged && !linked && !!$('#organize-instruction').value.trim();
 }
 
 /** 从 UI 输入构造 ops；未填规则时走 Provider 指令路径。 */

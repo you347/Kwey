@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
 from app.api import deps
+from app.api.guard import guard_read_routes, guard_write_routes
 from app.api.ws import hub
 from app.paths import PathError
 from app.runtime import resource_root
@@ -292,6 +293,30 @@ def create_app(
     from app.api.routes_session import router as session_router
     from app.api.routes_telemetry import router as telemetry_router
     from app.api.routes_extensions import router as extensions_router
+
+    # 写接口统一令牌校验：这些模块的写路由原本没有校验，在装配处统一挂上 write 级
+    # 令牌依赖；在函数体内自行校验的模块不必列入，保持开放的路由及理由见
+    # guard.WRITE_ROUTES_WITHOUT_TOKEN；用 POST 传参的只读接口改挂只读令牌
+    # （guard.READ_ROUTES_VIA_POST）。
+    guard_write_routes(
+        canvas_router, docx_router, graph_router, health_router, history_router,
+        image_router, plain_router, plugins_router, provenance_router, review_router,
+        search_router, system_router, templates_router, trash_router, vaults_router,
+        vector_router, views_router,
+    )
+    # 读接口统一令牌校验：全部 /api/* GET 默认要求 read 级及以上令牌；打开知识库
+    # 之前必须可用的 /api/health、/api/vaults/recent 保持开放（见 guard.READ_ROUTES_WITHOUT_TOKEN）。
+    guard_read_routes(
+        system_router, vaults_router, notes_router, files_router, search_router,
+        graph_router, trash_router, templates_router, export_router, preview_router,
+        plain_router, docx_router, image_router, agent_router, mcp_router,
+        organize_router, history_router, provider_router, pulse_router, chat_router,
+        compile_router, memory_router, context_router, autopush_router, canvas_router,
+        periodic_router, plugins_router, theme_router, rag_router, review_router,
+        clip_router, import_router, views_router, vector_router, update_router,
+        health_router, inbox_router, provenance_router, freshness_router, duty_router,
+        session_router, telemetry_router, extensions_router,
+    )
 
     app.include_router(system_router)
     app.include_router(vaults_router)   # 最近知识库（/api/vaults/recent、/forget）

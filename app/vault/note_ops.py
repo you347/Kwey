@@ -20,6 +20,7 @@ from app.config import AppSettings
 from app.events import EventBus, EventType, VaultEvent
 from app.index.database import IndexDatabase
 from app.index.indexer import Indexer
+from app.index.words import word_count
 from app.parser import frontmatter as fm_mod
 from app.parser.wikilink import parse_wikilink_text, split_anchor
 from app.paths import (
@@ -172,6 +173,7 @@ class NoteOpsMixin:
             self._record_provenance(
                 rel, text, actor, "create", generated=bool(fm.get(FIELD_GENERATED))
             )
+            self._record_writing(word_count(content))
             self.indexer.reindex_note(rel)
             revived = self.indexer.revive_for(rel)
             self.eventbus.publish(VaultEvent(EventType.CREATED, path=rel))
@@ -182,6 +184,13 @@ class NoteOpsMixin:
             meta["title"] = str(fm.get("title") or title)
             self._auto_snapshot("create", rel)
             return meta
+
+    def _record_writing(self, delta: int) -> None:
+        """写盘成功后累计每日写作量；统计只是附加能力，任何失败都只记日志。"""
+        try:
+            self.writing_stats.add(delta)
+        except Exception:  # noqa: BLE001
+            logger.warning("每日写作量记录失败（不影响写盘）", exc_info=True)
 
     # ------------------------------------------------------------------ write
     def review_note(
@@ -265,17 +274,20 @@ class NoteOpsMixin:
                     detail=f"笔记已被外部修改（mtime 冲突），请刷新后重试: {rel}",
                 )
 
+            # 调用方传了新属性块也先读磁盘上的原属性：缺少 created 时沿用原值
+            previous, previous_body = fm_mod.parse_frontmatter(self._read_text(abs_path))
             if frontmatter is None:
-                frontmatter, _ = fm_mod.parse_frontmatter(self._read_text(abs_path))
+                frontmatter = previous
             fm = dict(frontmatter)
             fm = self._with_managed_fields(rel, fm, actor)
-            fm = fm_mod.normalize_frontmatter_for_write(fm, is_new=False)
+            fm = fm_mod.normalize_frontmatter_for_write(fm, is_new=False, previous=previous)
             text = fm_mod.dump_frontmatter(fm, content)
             self._atomic_write(abs_path, text)
             self._mark_self_write(rel)
             self._record_provenance(
                 rel, text, actor, "write", generated=bool(fm.get(FIELD_GENERATED))
             )
+            self._record_writing(word_count(content) - word_count(previous_body))
             links_changed = self.indexer.reindex_note(rel)
             self.eventbus.publish(VaultEvent(EventType.UPDATED, path=rel))
             if links_changed:

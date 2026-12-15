@@ -1,9 +1,11 @@
 /* ============ Kwey 开屏：交互式拉链 + 选择知识库 ============
    设计意图：拉链 = 解压知识库。品牌字标入场后拉头停在起点"呼吸"引导，
    用户按住拉头沿右上→左下对角线拖动，链齿按进度实时分离；
-   拖到末端（≥97%）触发揭幕，中途松手整条回弹。
-   揭幕后：已恢复知识库则直达工作区，否则展示「选择知识库」层。
-   动效只操作 transform/opacity；prefers-reduced-motion 下整段跳过。
+   拖到末端（≥97%）触发揭幕，中途松手整条回弹；「跳过」按钮、回车或 Esc 可直接揭幕。
+   揭幕后：已恢复知识库则直达工作区，否则展示「选择知识库」层（首次启动向导的第 1 步，
+   后两步见 wizard.js）。
+   动效只操作 transform/opacity；prefers-reduced-motion 下整段跳过；
+   同一次使用内（sessionStorage）只出现一次，重新打开后再次出现。
    ================================================================ */
 
 import { api, reportError } from './api.js';
@@ -18,6 +20,7 @@ const OPEN_AT = 0.97;       // 拉到该进度即揭幕
 const START_AT = 0.035;     // 拉头初始进度：保证在视口内可抓取
 const DRAG_GAIN = 1 / 0.78; // 拖动增益：拖屏宽 78% 的位移即可拉满
 const LS_KEY = 'kwey-last-vault';
+const SEEN_KEY = 'kwey.splash.seen'; // 本次使用内已经出现过开屏
 
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -176,7 +179,7 @@ function enableInteractiveZip(zip) {
     originX = e.clientX;
     originY = e.clientY;
     dragBase = progress;
-    hitEl.setPointerCapture(e.pointerId);
+    try { hitEl.setPointerCapture(e.pointerId); } catch { /* 指针已离开等情况：捕获不到也不中断拖动 */ }
     e.preventDefault();
   };
   const onMove = (e) => {
@@ -208,6 +211,8 @@ function enableInteractiveZip(zip) {
     applyTeeth(1);
     if (meterEl) meterEl.style.width = '100%';
     if (tipEl) tipEl.classList.add('is-read');
+    window.removeEventListener('keydown', onKeydown, true);
+    skipBtn?.blur();
     // 拉头坠落实场
     sliderEl.animate(
       [
@@ -223,6 +228,25 @@ function enableInteractiveZip(zip) {
   hitEl.addEventListener('pointermove', onMove);
   hitEl.addEventListener('pointerup', onUp);
   hitEl.addEventListener('pointercancel', onUp);
+
+  // 不拖动也能揭幕：「跳过」按钮与回车 / Esc，和拉满走同一套揭幕动画。
+  // 监听挂在 window 的捕获阶段，先于主界面的全局快捷键（hotkeys.js）收到按键。
+  const skipBtn = splash?.querySelector('.splash__skip');
+  const skip = () => { if (!settled) settleOpen(); };
+  const onKeydown = (e) => {
+    if (e.key === 'Tab') {
+      // 开屏是模态的：Tab 不进入被盖住的主界面，停留在「跳过」按钮上
+      e.preventDefault();
+      skipBtn?.focus();
+    } else if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      skip();
+    }
+  };
+  window.addEventListener('keydown', onKeydown, true);
+  skipBtn?.addEventListener('click', skip);
+  skipBtn?.focus({ preventScroll: true });
 }
 
 /* ---------------------------------------------------------------- 揭幕流程 */
@@ -230,6 +254,7 @@ function enableInteractiveZip(zip) {
 function finishSplash(openTarget) {
   const splash = $('#splash');
   if (!splash) return;
+  markSplashSeen();
   splash.classList.add('is-open');
   setTimeout(() => {
     if (openTarget === 'picker') showPicker();
@@ -238,20 +263,47 @@ function finishSplash(openTarget) {
 }
 
 function initSplash() {
+  const splash = $('#splash');
+  if (splash) {
+    // 开屏可交互（拖动拉头、跳过）期间不能对辅助技术隐藏：按模态对话框暴露；
+    // 页面里的 aria-hidden="true" 是不播放时的初始状态，纯装饰的遮罩与拉链仍在无障碍树之外
+    splash.removeAttribute('aria-hidden');
+    splash.setAttribute('role', 'dialog');
+    splash.setAttribute('aria-modal', 'true');
+    splash.setAttribute('aria-label', 'Kwey 开屏');
+    splash.querySelectorAll('.splash__half, .splash__glow, .splash__zip').forEach((el) => {
+      el.setAttribute('aria-hidden', 'true');
+    });
+  }
   const zip = buildZip();
   enableInteractiveZip(zip);
+}
+
+/** 本次使用内是否已经出现过开屏；禁用站点数据时读不到，按「没出现过」处理。 */
+function splashSeen() {
+  try { return sessionStorage.getItem(SEEN_KEY) === '1'; } catch { return false; }
+}
+
+function markSplashSeen() {
+  try { sessionStorage.setItem(SEEN_KEY, '1'); } catch { /* 记不住就下次仍出现，不影响使用 */ }
 }
 
 /* ---------------------------------------------------------------- 选择知识库 */
 
 let splashTarget = 'picker'; // 'picker' | 'app'
 let switching = false;
+let takeOverOpen = null;     // 向导注册的接管函数：返回 true 表示打开成功后选择层先不收起
 
-/** 显示选择知识库层（移除 hidden 后触发入场过渡）。 */
-function showPicker() {
+/** 注册「打开知识库成功后」的接管函数（首次启动向导使用）；传 null 取消。 */
+export function setPickerTakeOver(fn) {
+  takeOverOpen = typeof fn === 'function' ? fn : null;
+}
+
+/** 显示选择知识库层（首次揭开，或从欢迎屏重新进入向导）：回到第 1 步并刷新最近列表。 */
+export function showPicker() {
   const picker = $('#picker');
   if (!picker) return;
-  picker.classList.remove('hidden');
+  picker.classList.remove('hidden', 'is-done');
   requestAnimationFrame(() => picker.classList.add('in'));
   renderPicker();
   setTimeout(() => $('#picker-path')?.focus(), 450);
@@ -336,11 +388,8 @@ async function openVault(path) {
       }
     }
     localStorage.setItem(LS_KEY, target);
-    const picker = $('#picker');
-    if (picker) {
-      picker.classList.add('is-done');
-      setTimeout(() => picker.remove(), 500);
-    }
+    // 首次启动向导接管后续步骤时，选择层先不收起，由向导在结束时收起
+    if (!(takeOverOpen && takeOverOpen(info))) hidePicker();
     emit('vault-opened', info);
   } catch (err) {
     if (status) status.textContent = err && err.message ? err.message : '打开失败';
@@ -350,12 +399,14 @@ async function openVault(path) {
   }
 }
 
+/** 收起选择层：淡出后仍留在页面里，欢迎屏的按钮可以再次进入。 */
+export function hidePicker() {
+  $('#picker')?.classList.add('is-done');
+}
+
 /** 跳过选择：收起选择层，进入应用欢迎屏。 */
 function skipPicker() {
-  const picker = $('#picker');
-  if (!picker) return;
-  picker.classList.add('is-done');
-  setTimeout(() => picker.remove(), 500);
+  hidePicker();
 }
 
 function bindPicker() {
@@ -391,8 +442,8 @@ function bindPicker() {
 
 async function boot() {
   bindPicker();
-  if (reduceMotion) {
-    // 降级：跳过整段动画，直接揭示目标界面
+  if (reduceMotion || splashSeen()) {
+    // 降级：减少动效，或本次使用内已经出现过——跳过整段动画，直接揭示目标界面
     $('#splash')?.remove();
     await revealWithoutSplash();
     return;
