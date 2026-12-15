@@ -1,4 +1,5 @@
 import { str, num, timeVal, normalizeList, normalizeDuty, normalizeRuntime, normalizeOverview, normalizeProposalSummary, normalizeDiff, normalizeSource, normalizeManifestEntry, normalizeProposalDetail, normalizeRun, normalizeApplyItem, normalizeDecision } from './duty/normalize.js';
+import { MAX_DIFF_ROWS, RECIPE_META, recipeLabel, fmtTime, isExpired, scheduleText, scheduleWindow, windowSegments, scheduleWindowText, opsBudgetText, modelBudgetText, usageText, splitLines, lineDiff } from './duty/format.js';
 /* 值班 Agent（A）前端：职责 / 待审 / 运行记录。
  *
  * 入口：ribbon 的「值班」按钮与命令面板 duty.open。
@@ -29,7 +30,6 @@ const BADGE_BACKOFF_MS = [5000, 10000, 30000];
 const MAX_BADGE_FAILURES = 5;
 // 运行记录里有排队/运行中的任务时，面板打开期间自动刷新（终态后自动停）。
 const RUN_POLL_MS = 3000;
-const MAX_DIFF_ROWS = 400;
 
 /* =====================================================================
  * 一、适配层：唯一与后端通信的位置
@@ -215,15 +215,9 @@ export const dutyApi = {
  * ===================================================================== */
 const TABS = [
   { id: 'duties', label: '职责' },
-  { id: 'proposals', label: '待审' },
+  { id: 'proposals', label: '待我审' },
   { id: 'runs', label: '运行记录' },
 ];
-
-const RECIPE_META = {
-  inbox_duty: { label: '收件箱值班', desc: '把捕获内容按白名单目录与标签归置（仅补标签 / 移动）' },
-  daily_brief: { label: '每日知识简报', desc: '汇总最近一天的变化、关联与明确待办' },
-  weekly_health: { label: '每周健康巡检', desc: '列出最重要的体检问题与证据' },
-};
 
 const PROPOSAL_STATUS = {
   pending: ['待审', 'duty-chip--pending'],
@@ -257,8 +251,6 @@ const ACTION_LABEL = {
   link: '双链',
 };
 
-const WEEKDAY_LABEL = ['一', '二', '三', '四', '五', '六', '日'];
-
 const ROLE_LABEL = {
   input: '输入',
   write_target: '写目标',
@@ -267,7 +259,7 @@ const ROLE_LABEL = {
 
 const dt = {
   open: false,
-  tab: 'duties',
+  tab: 'proposals',   // 「待我审」入口默认落到待审队列；职责 / 运行记录为同面板页签
   prevFocus: null,
   overview: null,
   pendingCount: null,
@@ -402,180 +394,6 @@ function appendInlineError(err) {
   dom.body.appendChild(bannerBlock(text, 'bad'));
 }
 
-function recipeLabel(recipe) {
-  return (RECIPE_META[recipe] && RECIPE_META[recipe].label) || recipe || '未知职责';
-}
-
-function fmtTime(v) {
-  if (v == null || v === '') return '';
-  let t = NaN;
-  if (typeof v === 'number') {
-    t = v < 1e12 ? v * 1000 : v;
-  } else {
-    const s = String(v).trim();
-    // 纯数字字符串：按 epoch 秒 / 毫秒识别（normalize 可能把数值时间戳转成字符串）
-    if (/^\d+(?:\.\d+)?$/.test(s)) {
-      const n = Number(s);
-      if (Number.isFinite(n) && n >= 1e9) t = n < 1e12 ? n * 1000 : n;
-    }
-    if (!Number.isFinite(t)) t = Date.parse(s);
-  }
-  if (!Number.isFinite(t)) return String(v);
-  const d = new Date(t);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function isExpired(iso) {
-  if (!iso) return false;
-  const t = Date.parse(iso);
-  return Number.isFinite(t) && t < Date.now();
-}
-
-function scheduleText(schedule) {
-  if (!schedule) return '仅手动';
-  if (typeof schedule === 'string') return schedule;
-  const kind = str(schedule.kind ?? schedule.mode);
-  if (!kind || kind === 'manual') return '仅手动';
-  if (kind === 'daily') return `每日 ${schedule.at || schedule.time || '—'}`;
-  if (kind === 'weekly') {
-    const idx = num(schedule.weekday ?? schedule.day);
-    const day = idx == null ? '—' : (WEEKDAY_LABEL[idx] || String(idx));
-    return `每周${day} ${schedule.at || schedule.time || ''}`.trim();
-  }
-  return kind;
-}
-
-/** 运行时段：schedule.window = {start, end}（HH:MM，end <= start 表示跨午夜）。 */
-function scheduleWindow(schedule) {
-  if (!schedule || typeof schedule !== 'object') return null;
-  const win = schedule.window;
-  if (!win || typeof win !== 'object') return null;
-  const parse = (text) => {
-    const match = /^(\d{1,2}):(\d{2})$/.exec(str(text));
-    if (!match) return null;
-    const value = Number(match[1]) * 60 + Number(match[2]);
-    return value >= 0 && value < 1440 ? value : null;
-  };
-  const start = parse(win.start);
-  const end = parse(win.end);
-  if (start == null || end == null || start === end) return null;
-  return { start, end };
-}
-
-/** 运行时段切成 0~1440 分钟内的连续片段（跨午夜拆成两段，供轨道画区间）。 */
-function windowSegments(schedule) {
-  const win = scheduleWindow(schedule);
-  if (!win) return [];
-  if (win.end > win.start) return [[win.start, win.end]];
-  return [[win.start, 1440], [0, win.end]];
-}
-
-function scheduleWindowText(schedule) {
-  const win = schedule && schedule.window;
-  if (!win || typeof win !== 'object' || !win.start || !win.end) return '';
-  return `${win.start}–${win.end}`;
-}
-
-/** 操作预算：每轮最多改多少项、涉及多少文件。只写后端 limits 里真实存在的字段。 */
-function opsBudgetText(limits) {
-  if (!limits || typeof limits !== 'object') return '默认';
-  const parts = [];
-  if (limits.max_ops != null) parts.push(`≤${limits.max_ops} 项/轮`);
-  if (limits.max_files != null) parts.push(`≤${limits.max_files} 文件`);
-  return parts.length ? parts.join(' · ') : '默认';
-}
-
-/** 模型预算：每轮的模型调用次数、输入字符数与金额上限（后端 RunBudget 的硬约束，超限即中止）。
- *  金额上限单位是分（max_cost_cents）；后端没配模型单价或未返回 usage 时不会估算实际费用。 */
-function modelBudgetText(limits) {
-  if (!limits || typeof limits !== 'object') return '未设置';
-  const calls = num(limits.max_model_calls);
-  const chars = num(limits.max_model_input_chars);
-  const costCents = num(limits.max_cost_cents);
-  if (calls == null && chars == null && costCents == null) return '未设置';
-  const parts = [];
-  if (calls != null) parts.push(`最多 ${calls} 次调用`);
-  if (chars != null) parts.push(`输入合计 ≤${chars} 字符`);
-  if (costCents != null) parts.push(`金额上限 ¥${(costCents / 100).toFixed(2)}`);
-  return parts.join('，');
-}
-
-/** 运行记录里的模型用量，对照该职责的预算显示。后端返回了 token 与 cost 才显示对应项；
- *  没有单价 / 没有 usage 时不估算金额。 */
-function usageText(usage, limits) {
-  if (usage == null) return '';
-  if (typeof usage !== 'object') return str(usage);
-  const calls = num(usage.calls);
-  const chars = num(usage.input_chars);
-  const promptTokens = num(usage.prompt_tokens);
-  const completionTokens = num(usage.completion_tokens);
-  const cost = num(usage.cost);
-  if (calls == null && chars == null && promptTokens == null && completionTokens == null && usage.cost == null) return '';
-  const maxCalls = num(limits && limits.max_model_calls);
-  const maxChars = num(limits && limits.max_model_input_chars);
-  const ratio = (used, max) => (max == null ? `${used}` : `${used}/${max}`);
-  const parts = [];
-  if (calls != null) parts.push(`模型调用 ${ratio(calls, maxCalls)} 次`);
-  if (chars != null) parts.push(`模型输入 ${ratio(chars, maxChars)} 字符`);
-  if (promptTokens != null || completionTokens != null) {
-    parts.push(`token 入 ${promptTokens ?? 0} / 出 ${completionTokens ?? 0}`);
-  }
-  if (usage.cost != null) {
-    const costText = cost == null ? str(usage.cost) : `¥${cost.toFixed(4)}`;
-    const maxCents = num(limits && limits.max_cost_cents);
-    parts.push(`费用 ${costText}${maxCents != null ? ` / 上限 ¥${(maxCents / 100).toFixed(2)}` : ''}`);
-  }
-  return parts.join(' · ');
-}
-
-/* =====================================================================
- * 四、diff 计算与安全渲染
- * ===================================================================== */
-function splitLines(text) {
-  return String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
-}
-
-/**
- * 前后缀裁剪 + 变更块展示；不做逐字符 LCS（大文件下代价高且无必要）。
- * rows: {type: 'ctx'|'add'|'del', text}
- */
-function lineDiff(before, after) {
-  const b = before == null ? [] : splitLines(before);
-  const a = after == null ? [] : splitLines(after);
-  let start = 0;
-  while (start < b.length && start < a.length && b[start] === a[start]) start += 1;
-  let endB = b.length - 1;
-  let endA = a.length - 1;
-  while (endB >= start && endA >= start && b[endB] === a[endA]) {
-    endB -= 1;
-    endA -= 1;
-  }
-
-  const removed = Math.max(0, endB - start + 1);
-  const added = Math.max(0, endA - start + 1);
-  const rows = [];
-  const context = 2;
-
-  for (let i = Math.max(0, start - context); i < start; i += 1) rows.push({ type: 'ctx', text: b[i] });
-
-  let emitted = 0;
-  for (let i = start; i <= endB && emitted < MAX_DIFF_ROWS; i += 1) {
-    rows.push({ type: 'del', text: b[i] });
-    emitted += 1;
-  }
-  for (let i = start; i <= endA && emitted < MAX_DIFF_ROWS; i += 1) {
-    rows.push({ type: 'add', text: a[i] });
-    emitted += 1;
-  }
-
-  for (let i = endB + 1; i < Math.min(b.length, endB + 1 + context); i += 1) {
-    rows.push({ type: 'ctx', text: b[i] });
-  }
-
-  return { rows, added, removed, truncated: removed + added > MAX_DIFF_ROWS };
-}
-
 function diffTable(stats) {
   const box = el('div', 'duty-diff');
   const sign = { add: '+', del: '-', ctx: ' ' };
@@ -597,7 +415,7 @@ export function initDuty() {
     initialized = true;
     registerCommand({
       id: DUTY_COMMAND_ID,
-      title: '打开值班（职责 / 待审 / 运行记录）',
+      title: '待我审（值班 · 提案 · 运行记录）',
       run: () => openDuty(),
     });
     $('#btn-duty')?.addEventListener('click', () => openDuty());
@@ -703,10 +521,10 @@ function updateBadges() {
   const btn = $('#btn-duty');
   if (btn) {
     const label = errored
-      ? '值班：状态未知（读取失败，点击重试）'
-      : (show ? `值班：${n} 个待审提案` : '值班：职责 / 待审 / 运行记录');
+      ? '待我审：状态未知（读取失败，点击重试）'
+      : (show ? `待我审：${n} 个待审提案` : '待我审：值班 / 提案 / 运行记录');
     btn.setAttribute('aria-label', label);
-    btn.dataset.tip = errored ? '值班 · 状态未知' : (show ? `值班 · ${n} 个待审` : '值班');
+    btn.dataset.tip = errored ? '待我审 · 状态未知' : (show ? `待我审 · ${n} 个待审` : '待我审');
   }
 
   if (dom && dom.tabCount) {
@@ -1425,6 +1243,7 @@ function renderDetail() {
   if (fresh) wrap.appendChild(fresh);
   wrap.appendChild(diffsSection(d));
   wrap.appendChild(manifestSection(d));
+  wrap.appendChild(costSection(d));
 
   const fineprint = el('p', 'duty-detail__fineprint',
     '待审提案默认 7 天后过期；终态提案的 before/after 与来源摘录会再保留 7 天后清除。批准只对详情所示版本生效，且不自动宣称事实正确。');
@@ -1574,6 +1393,27 @@ function manifestSection(d) {
   return section;
 }
 
+/** 批准前同屏展示成本与预算：模型预算 + 本轮已用（token / 费用）+ 操作预算，一条线读完。 */
+function costLineText(d) {
+  const limits = d && d.limits && typeof d.limits === 'object' ? d.limits : {};
+  const usage = d && d.modelUsage && typeof d.modelUsage === 'object' ? d.modelUsage : {};
+  const used = usageText(usage, limits);
+  return `模型预算 ${modelBudgetText(limits)} · 本轮已用 ${used || '暂无用量记录'}`;
+}
+
+function costSection(d) {
+  const section = el('section', 'duty-section duty-section--cost');
+  section.appendChild(el('h4', 'duty-section__title', '成本与预算'));
+  section.appendChild(el('p', 'duty-cost-line', [
+    `模型预算：${modelBudgetText(d.limits)}`,
+    `本轮已用：${usageText(d.modelUsage, d.limits) || '暂无用量记录'}`,
+    `操作预算：${opsBudgetText(d.limits)}`,
+  ].join(' · ')));
+  section.appendChild(el('p', 'duty-hint',
+    '费用按 Provider 配置的单价（元/百万 token）估算；未配置单价或响应不含 usage 时不估算金额。批准前请核对上方改动、来源与预算。'));
+  return section;
+}
+
 function actionsSection(d) {
   const section = el('section', 'duty-section duty-section--actions');
   section.appendChild(el('h4', 'duty-section__title', '决策'));
@@ -1713,6 +1553,13 @@ function runRow(run) {
     btn.type = 'button';
     btn.dataset.runProposal = run.proposalId;
     head.appendChild(btn);
+  }
+  if (run.dutyId && (run.status === 'failed' || run.status === 'budget_exceeded')) {
+    const retry = el('button', 'btn btn--mini', '重试');
+    retry.type = 'button';
+    retry.dataset.runRetry = run.dutyId;
+    retry.title = '按当前职责配置再入队一轮（新运行；不修改旧记录）';
+    head.appendChild(retry);
   }
   row.appendChild(head);
 
@@ -2016,6 +1863,30 @@ async function runDuty(id) {
   }
 }
 
+/** 失败运行的重试：按当前职责配置重新入队一轮（复用试跑前的费用确认与配置版本检查）。 */
+async function retryRun(dutyId) {
+  const current = findDuty(dutyId);
+  if (!current || dt.busy) return;
+  if (!(await confirmModelSpend(current, 'run'))) return;
+  const def = findDuty(dutyId);
+  if (!def || dt.busy) return;
+  dt.busy = true;
+  try {
+    const res = await dutyApi.runDuty(dutyId, def.configVersion);
+    toast(`已重新入队${res.runId ? `（${res.runId}）` : ''}；不会立即写入笔记`, 'success');
+    dt.runsLoaded = false;
+    refreshBadge().catch(() => {});
+    if (dt.tab === 'runs' && !dt.detail) await loadRuns();
+    else selectTab('runs');
+    if (dt.open) startRunPolling();
+  } catch (err) {
+    toast(`重试失败：${err.message}`, 'error');
+  } finally {
+    dt.busy = false;
+    if (dt.open) render();
+  }
+}
+
 async function pauseAll() {
   if (dt.paused || dt.pausing) return;
   const ok = await askConfirm({
@@ -2085,7 +1956,7 @@ async function approveProposal() {
       if (!confirmData || confirmData.confirm_required !== true) throw err;
       const ok = await confirmApplyActions({
         title: '批准提案并写入',
-        message: `将应用提案 ${d.id} 的以下改动，全部经 VaultService 统一写路径。`,
+        message: `将应用提案 ${d.id} 的以下改动，全部经 VaultService 统一写路径。\n${costLineText(d)}`,
         actions: confirmData.actions || [],
         version: confirmData.version,
         confirmText: '确认落盘',
@@ -2204,7 +2075,7 @@ function ensureDom() {
     <div id="duty-panel" class="overlay__panel duty-panel" role="dialog" aria-modal="true" aria-labelledby="duty-title">
       <div class="duty-head">
         <svg class="icon duty-head__icon" aria-hidden="true"><use href="#i-duty"/></svg>
-        <span id="duty-title" class="duty-title">值班</span>
+        <span id="duty-title" class="duty-title">待我审</span>
         <span id="duty-head-status" class="duty-head__status" role="status" aria-live="polite"></span>
         <span class="duty-head__actions">
           <button id="btn-duty-pause" class="btn btn--danger btn--mini" type="button">紧急暂停</button>
@@ -2214,7 +2085,7 @@ function ensureDom() {
       </div>
       <div class="duty-tabs" role="tablist" aria-label="值班视图">
         <button class="duty-tab" role="tab" data-tab="duties" id="duty-tab-duties" aria-controls="duty-body" aria-selected="true" tabindex="0">职责</button>
-        <button class="duty-tab" role="tab" data-tab="proposals" id="duty-tab-proposals" aria-controls="duty-body" aria-selected="false" tabindex="-1">待审 <span id="duty-tab-count" class="duty-tab__badge hidden"></span></button>
+        <button class="duty-tab" role="tab" data-tab="proposals" id="duty-tab-proposals" aria-controls="duty-body" aria-selected="false" tabindex="-1">待我审 <span id="duty-tab-count" class="duty-tab__badge hidden"></span></button>
         <button class="duty-tab" role="tab" data-tab="runs" id="duty-tab-runs" aria-controls="duty-body" aria-selected="false" tabindex="-1">运行记录</button>
       </div>
       <div id="duty-banner" class="duty-banner hidden" role="status"></div>
@@ -2349,6 +2220,12 @@ function onBodyClick(e) {
     if (!path) return;
     closeDuty();
     emit('open-note', path);
+    return;
+  }
+
+  const retryBtn = e.target.closest('[data-run-retry]');
+  if (retryBtn) {
+    retryRun(retryBtn.dataset.runRetry);
     return;
   }
 

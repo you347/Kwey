@@ -1,4 +1,4 @@
-import { clamp, round1, escapeHtml, escapeAttr, computeFit, zoomTransform, screenToWorldPoint } from './canvas-geometry.js';
+import { clamp, round1, escapeHtml, escapeAttr, computeFit, zoomTransform, screenToWorldPoint, extractLinkTargets, freeCardPosition } from './canvas-geometry.js';
 /* C1 Canvas 无限画布：Obsidian 兼容 .canvas（JSON）的看图/编辑面板。
  *
  * 能力：
@@ -953,28 +953,8 @@ function addTextCard(x, y) {
   markDirty();
 }
 
-/** 新卡片与已有卡片重叠时向四周错开一整张卡片，避免把旧卡片整个遮住。 */
 function freePosition(x, y, width, height) {
-  const overlaps = (px, py) => cv.data.nodes.some((n) => (
-    px < n.x + n.width && px + width > n.x
-    && py < n.y + n.height && py + height > n.y
-  ));
-  const stepX = width + 24;
-  const stepY = height + 24;
-  const candidates = [
-    [0, 0],
-    [stepX, 0],
-    [0, stepY],
-    [stepX, stepY],
-    [-stepX, 0],
-    [0, -stepY],
-  ];
-  for (const [dx, dy] of candidates) {
-    const px = round1(x + dx);
-    const py = round1(y + dy);
-    if (!overlaps(px, py)) return { x: px, y: py };
-  }
-  return { x: round1(x + stepX), y: round1(y + stepY) };
+  return freeCardPosition(x, y, width, height, cv.data.nodes);
 }
 
 function addFileCard(file, x, y) {
@@ -1017,7 +997,7 @@ async function autoLinkFileNode(node) {
     return;  // 笔记读不到（已删除/非 UTF-8 等）时静默跳过
   }
   if (cv.data !== dataAtStart || !getNode(node.id)) return;  // 期间切换了画布/删了卡片
-  const names = linkTargets(doc.content || '');
+  const names = extractLinkTargets(doc.content || '');
   if (!names.size) return;
   const selfName = stripMd(basename(node.file)).toLowerCase();
   let added = 0;
@@ -1044,20 +1024,6 @@ async function autoLinkFileNode(node) {
     markDirty();
     toast(`已按笔记双链自动连接 ${added} 条`, 'success', 1800);
   }
-}
-
-/** 从 Markdown 正文提取 [[目标]] / [[目标|别名]] / [[目标#锚点]] 的 basename 集合。 */
-function linkTargets(content) {
-  const names = new Set();
-  const re = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
-  let match = re.exec(content);
-  while (match) {
-    const raw = String(match[1] || '').trim().replace(/\\/g, '/');
-    const base = raw.split('/').pop().replace(/\.(md|markdown)$/i, '').toLowerCase();
-    if (base) names.add(base);
-    match = re.exec(content);
-  }
-  return names;
 }
 
 /* ------------------------------------------------------------------ 删除 */

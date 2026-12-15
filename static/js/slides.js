@@ -333,8 +333,8 @@ export function closeSlides() {
   pageHtml = [];
   index = 0;
 
-  // CodeMirror 接管时 #editor-textarea 不可见，优先聚焦它的隐藏输入域
-  const editorInput = $('.CodeMirror textarea') || $('#editor-textarea');
+  // CodeMirror 接管时 #editor-textarea 不可见，优先聚焦编辑器输入域（CM6 .cm-content / CM5 隐藏 textarea）
+  const editorInput = $('.CodeMirror textarea') || $('.cm-content') || $('#editor-textarea');
   if (editorInput) editorInput.focus();
 }
 

@@ -76,3 +76,42 @@ export function rectsIntersect(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x
     && a.y < b.y + b.h && a.y + a.h > b.y;
 }
+
+/** 从 Markdown 正文提取 [[目标]] / [[目标|别名]] / [[目标#锚点]] 的 basename 集合（小写、去 .md）。 */
+export function extractLinkTargets(content) {
+  const names = new Set();
+  const re = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g;
+  let match = re.exec(String(content || ''));
+  while (match) {
+    const raw = String(match[1] || '').trim().replace(/\\/g, '/');
+    const base = raw.split('/').pop().replace(/\.(md|markdown)$/i, '').toLowerCase();
+    if (base) names.add(base);
+    match = re.exec(String(content || ''));
+  }
+  return names;
+}
+
+/** 新卡片与已有卡片（nodes）重叠时向四周错开一整张卡片，避免把旧卡片整个遮住。 */
+export function freeCardPosition(x, y, width, height, nodes) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  const overlaps = (px, py) => list.some((n) => (
+    px < n.x + n.width && px + width > n.x
+    && py < n.y + n.height && py + height > n.y
+  ));
+  const stepX = width + 24;
+  const stepY = height + 24;
+  const candidates = [
+    [0, 0],
+    [stepX, 0],
+    [0, stepY],
+    [stepX, stepY],
+    [-stepX, 0],
+    [0, -stepY],
+  ];
+  for (const [dx, dy] of candidates) {
+    const px = round1(x + dx);
+    const py = round1(y + dy);
+    if (!overlaps(px, py)) return { x: px, y: py };
+  }
+  return { x: round1(x + stepX), y: round1(y + stepY) };
+}

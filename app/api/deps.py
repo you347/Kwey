@@ -108,6 +108,15 @@ def init_services(root: Path, open_now: bool = True) -> VaultService:
         reset_services()
         root = Path(root).resolve()
         cfg = AppSettings(root).load()
+        # 首次被 Kwey 打开的全新 vault（尚无 .kwey 目录）：写入精简默认预设。
+        # 已有 .kwey 的老库不写 extensions.json，保持「全部启用」零变化。
+        try:
+            if not (root / ".kwey").exists():
+                from app.extensions import DEFAULT_PRESET, ExtensionStore
+
+                ExtensionStore(root).apply_preset(DEFAULT_PRESET)
+        except Exception:  # noqa: BLE001 —— 预设写入失败不阻断打开
+            logger.exception("写入新库默认扩展预设失败（按全部启用回退）")
         bus = EventBus()
         db = IndexDatabase(root)
         paths = AppPaths(root)

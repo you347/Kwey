@@ -18,7 +18,11 @@ def _make_docx(path: Path) -> None:
     table.cell(0, 0).text = "甲"
     table.cell(0, 1).text = "乙"
     path.parent.mkdir(parents=True, exist_ok=True)
-    document.save(str(path))
+    # 先存内存再落盘：python-docx 1.2 的 Document.save(路径) 在对象被 GC 前会持有
+    # 写句柄，Windows 上紧随其后的 os.replace 覆盖会报 WinError 5。
+    buf = io.BytesIO()
+    document.save(buf)
+    path.write_bytes(buf.getvalue())
 
 
 def _extract_text(path: Path) -> str:

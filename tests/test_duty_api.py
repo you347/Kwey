@@ -534,3 +534,61 @@ def test_event_callback_only_enqueues_inbox_and_debounces(client, vault):
     supervisor.tick(now + 62)
     assert len(store.list_runs(status="queued", limit=50)) == 1
     supervisor.stop()
+
+
+# ---------------------------------------------------------------------- 批次 A：待我审（成本 / 失败原因 / 重试）
+def test_proposal_detail_includes_budget_and_model_usage(client, vault):
+    """批准前同屏成本：详情返回职责预算与关联运行的真实用量。"""
+    from app.duty.recipes import DEFAULT_LIMITS
+
+    headers = _headers(client)
+    proposal = _make_proposal(
+        ops=[{"op": "tag", "path": "欢迎.md", "tags": ["待审"]}],
+        manifest=[_entry(deps.require_duty_reader(), "欢迎.md", "source")],
+        sources=["欢迎.md"],
+    )
+    store = deps.require_duty_store()
+    run_id = proposal["run_id"]
+    store.transition_run(run_id, "running")
+    store.transition_run(
+        run_id, "awaiting_review",
+        model_usage={"calls": 1, "input_chars": 321, "prompt_tokens": 200,
+                     "completion_tokens": 80, "cost": 0.0123},
+    )
+    res = client.get(f"/api/duty/proposals/{proposal['proposal_id']}", headers=headers)
+    assert res.status_code == 200, res.text
+    detail = res.json()["data"]
+    assert detail["limits"] == DEFAULT_LIMITS
+    assert detail["limits"]["max_cost_cents"] == 100
+    assert detail["model_usage"]["cost"] == pytest.approx(0.0123)
+    assert detail["model_usage"]["prompt_tokens"] == 200
+    assert detail["run_status"] == "awaiting_review"
+    # 详情里的文案同时包含来源与变更（前端同屏展示依赖这些字段）
+    assert detail["sources"] and detail["diffs"]
+
+
+def test_runs_list_exposes_failure_reason_and_retry_enqueues(client, vault):
+    """失败运行要能看到原因，并且「重试」入口（POST /api/duty/{id}/run）能重新入队。"""
+    headers = _headers(client)
+    store = deps.require_duty_store()
+    runtime = deps.require_duty_runtime()
+    run = store.create_run(
+        duty_id="daily_brief", vault_generation=runtime.generation,
+        config_version=1, slot="fail-slot",
+    )["run"]
+    store.transition_run(run["run_id"], "running")
+    store.transition_run(
+        run["run_id"], "failed", error_code="provider_error",
+        summary={"reason": "生成模型调用失败"},
+    )
+    res = client.get("/api/duty/runs", headers=headers)
+    assert res.status_code == 200, res.text
+    item = next(r for r in res.json()["data"]["runs"] if r["run_id"] == run["run_id"])
+    assert item["status"] == "failed"
+    assert item["error_code"] == "provider_error"
+    assert item["error"] == "生成模型调用失败"
+
+    retry = client.post("/api/duty/daily_brief/run", json={}, headers=headers)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["data"]["queued"] is True
+    assert retry.json()["data"]["run_id"] != run["run_id"]

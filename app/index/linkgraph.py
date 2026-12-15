@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import threading
-from typing import Dict, Iterable, Optional, Set
+from typing import Dict, Iterable, Optional, Set, Tuple
 
 from app.paths import normalize_rel
 
@@ -29,28 +29,58 @@ class LinkGraph:
         self.file_by_basename: Dict[str, Set[str]] = {}  # lower(basename) → 非笔记文件路径集合
 
     # ------------------------------------------------------------------ registry
+    def clear(self) -> None:
+        """整库重建前清空内存图（含基名索引），避免残留已删除笔记。"""
+        with self._lock:
+            self.notes.clear()
+            self.files.clear()
+            self.out_links.clear()
+            self.in_links.clear()
+            self.by_basename.clear()
+            self.file_by_basename.clear()
+
+    @staticmethod
+    def _note_key(path: str) -> str:
+        """笔记的 basename 索引键（去掉 .md、小写）。由路径直接算出，O(1)。"""
+        base = path.rsplit("/", 1)[-1]
+        if base.lower().endswith(".md"):
+            base = base[:-3]
+        return base.lower()
+
+    @staticmethod
+    def _file_key(path: str) -> str:
+        return path.rsplit("/", 1)[-1].lower()
+
+    @staticmethod
+    def _discard_from(table: Dict[str, Set[str]], key: str, path: str) -> None:
+        bucket = table.get(key)
+        if bucket is not None:
+            bucket.discard(path)
+            if not bucket:
+                del table[key]
+
     def upsert_note(self, path: str) -> None:
         path = normalize_rel(path)
         basename = path.rsplit("/", 1)[-1]
         if basename.lower().endswith(".md"):
             basename = basename[: -len(".md")]
         with self._lock:
-            self._remove_from_basename(self.by_basename, path)
+            self._discard_from(self.by_basename, self._note_key(path), path)
+            self._discard_from(self.file_by_basename, self._file_key(path), path)
             self.notes[path] = basename
             self.by_basename.setdefault(basename.lower(), set()).add(path)
             self.files.pop(path, None)
-            self._remove_from_basename(self.file_by_basename, path)
 
     def upsert_file(self, path: str) -> None:
         """登记非笔记文件（附件等），供嵌入 ![[图.png]] 按文件名全局解析。"""
         path = normalize_rel(path)
         basename = path.rsplit("/", 1)[-1]
         with self._lock:
-            self._remove_from_basename(self.file_by_basename, path)
+            self._discard_from(self.file_by_basename, self._file_key(path), path)
+            self._discard_from(self.by_basename, self._note_key(path), path)
             self.files[path] = basename
             self.file_by_basename.setdefault(basename.lower(), set()).add(path)
             self.notes.pop(path, None)
-            self._remove_from_basename(self.by_basename, path)
 
     def remove_entry(self, path: str) -> None:
         """从 notes/files 登记表移除（不影响链接图，链接走 remove）。"""
@@ -58,16 +88,8 @@ class LinkGraph:
         with self._lock:
             self.notes.pop(path, None)
             self.files.pop(path, None)
-            self._remove_from_basename(self.by_basename, path)
-            self._remove_from_basename(self.file_by_basename, path)
-
-    @staticmethod
-    def _remove_from_basename(table: Dict[str, Set[str]], path: str) -> None:
-        for key in list(table.keys()):
-            if path in table[key]:
-                table[key].discard(path)
-                if not table[key]:
-                    del table[key]
+            self._discard_from(self.by_basename, self._note_key(path), path)
+            self._discard_from(self.file_by_basename, self._file_key(path), path)
 
     # ------------------------------------------------------------------ resolve
     @staticmethod
@@ -108,6 +130,53 @@ class LinkGraph:
                 return sorted(file_hits)[0]
         return None
 
+    def load_note_paths(self, paths: Iterable[str]) -> None:
+        """整库恢复时批量装载笔记登记表（一次构造，避免逐篇 upsert 的锁与清理开销）。"""
+        notes: Dict[str, str] = {}
+        by_basename: Dict[str, Set[str]] = {}
+        for raw_path in paths:
+            path = normalize_rel(raw_path)
+            base = path.rsplit("/", 1)[-1]
+            if base.lower().endswith(".md"):
+                base = base[:-3]
+            notes[path] = base
+            by_basename.setdefault(base.lower(), set()).add(path)
+        with self._lock:
+            self.notes = notes
+            self.by_basename = by_basename
+
+    def load_file_paths(self, paths: Iterable[str]) -> None:
+        """整库恢复时批量装载附件登记表；与笔记路径重叠的条目跳过（笔记优先）。"""
+        with self._lock:
+            note_paths = self.notes
+        files: Dict[str, str] = {}
+        by_basename: Dict[str, Set[str]] = {}
+        for raw_path in paths:
+            path = normalize_rel(raw_path)
+            if path in note_paths:
+                continue
+            base = path.rsplit("/", 1)[-1]
+            files[path] = base
+            by_basename.setdefault(base.lower(), set()).add(path)
+        with self._lock:
+            self.files = files
+            self.file_by_basename = by_basename
+
+    def rebuild_pairs(self, pairs: Iterable[Tuple[str, str]]) -> None:
+        """按 (source_path, target_path) 对整库重建邻接表（路径已在索引层归一化）。"""
+        out_links: Dict[str, Set[str]] = {}
+        in_links: Dict[str, Set[str]] = {}
+        for src, target in pairs:
+            if not target:
+                continue
+            out_links.setdefault(src, set()).add(target)
+        for src, targets in out_links.items():
+            for target in targets:
+                in_links.setdefault(target, set()).add(src)
+        with self._lock:
+            self.out_links = out_links
+            self.in_links = in_links
+
     # ------------------------------------------------------------------ graph
     def apply(self, path: str, rows: Iterable[dict]) -> None:
         """同步某笔记的出链（rows: links 表行 dict，target_path 可为 None）。"""
@@ -146,12 +215,21 @@ class LinkGraph:
             self.in_links.pop(path, None)
 
     def rebuild(self, rows: Iterable[dict]) -> None:
-        """整库重建：按 links 表全量灌入。"""
+        """整库重建：按 links 表全量灌入（先按源笔记归并，避免逐行锁/集合操作）。"""
+        grouped: Dict[str, Set[str]] = {}
+        for row in rows:
+            tp = row.get("target_path")
+            if not tp:
+                continue
+            src = normalize_rel(row["source_path"])
+            grouped.setdefault(src, set()).add(normalize_rel(tp))
         with self._lock:
             self.out_links.clear()
             self.in_links.clear()
-        for row in rows:
-            self.apply(row["source_path"], [row])
+            for src, targets in grouped.items():
+                self.out_links[src] = targets
+                for target in targets:
+                    self.in_links.setdefault(target, set()).add(src)
 
     # ------------------------------------------------------------------ query
     def backlinks(self, path: str) -> Set[str]:

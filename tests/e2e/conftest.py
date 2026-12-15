@@ -118,6 +118,13 @@ def server(vault_dir):
             timeout=10, headers=auth,
         )
         assert resp.get("code") == 0, (path, resp)
+    # 新库默认是精简预设（仅核心 + 视图）；E2E 覆盖面板/命令等完整功能，显式切回「全部开启」。
+    # 精简默认本身由单测 test_extensions 与浏览器实测覆盖。
+    preset = http_json(
+        "POST", base + "/api/extensions/preset", {"preset": "full"},
+        timeout=10, headers=auth,
+    )
+    assert preset.get("code") == 0 and preset["data"]["disabled"] == []
 
     yield base
 

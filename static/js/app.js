@@ -48,6 +48,9 @@ import { initRag } from './rag.js';
 import { initReview } from './review.js';
 import { initClipper } from './clipper.js';
 import { initImporter } from './importer.js';
+import { initBackup } from './backup.js';
+import { initUsageStats } from './usagestats.js';
+import { trackUsage } from './usage.js';
 import { initBases } from './bases.js';
 import { initUpdate } from './update.js';
 import { initDiagnose } from './diagnose.js';
@@ -69,6 +72,7 @@ let lastLocalWrite = null;
 // 外部/Agent 写入冲突：仅针对当前激活笔记；conflictBusy 防止两个出口被重复触发
 let conflictPath = null;
 let conflictBusy = false;
+let usageSessionMarked = false;
 
 /* ------------------------------------------------------------------ 启动 */
 async function bootstrap() {
@@ -191,6 +195,10 @@ async function startVaultUI() {
   // 令牌先于一切受保护的读请求（设置、扩展清单、文件树等）；本地 UI 首次使用时自动引导签发。
   await ensureLocalToken();
   await loadSettingsIfNeeded().catch(() => {});
+  if (!usageSessionMarked) {
+    usageSessionMarked = true;
+    trackUsage('app_open');   // 本地使用指标：DAU/WAU/周留存的数据来源（不含内容）
+  }
   // 扩展清单需要令牌且知识库已打开：到这里两者都已就绪，再拉清单
   markVaultOpen().catch(reportError);
   const info = await api.get('/api/vault/info');
@@ -210,7 +218,10 @@ async function startVaultUI() {
     vaultUIBound = true;
     // 事件订阅先于标签恢复（restore 期间会 emit tab-activated）
     on('tab-activated', (path) => { if (path) loadNote(path); else showNoNote(); });
-    on('open-note', (path) => tabs.openTab(path).catch(reportError));
+    on('open-note', (path) => {
+      if (path) trackUsage('note_open');   // 用户显式打开（含搜索结果/双链/文件树）
+      tabs.openTab(path).catch(reportError);
+    });
     // 非 md 文件：只读预览，不进入编辑态
     on('open-file', (path) => {
       if (!path) return;
@@ -266,6 +277,8 @@ async function startVaultUI() {
   initReview();
   initClipper();
   initImporter();
+  initBackup();
+  initUsageStats();
   initBases();
   initUpdate();
   initDiagnose();
@@ -558,7 +571,7 @@ function handlePlainModeRequest(next) {
   }
   if (csvtable.isActive()) editor.setValue(csvtable.getText(), { keepHistory: true });
   csvtable.setMode('source');
-  editor.refresh();
+  editor.refreshLayout();
   editor.focus();
 }
 

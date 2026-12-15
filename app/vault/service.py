@@ -99,6 +99,9 @@ class VaultService(NoteOpsMixin, FileOpsMixin, DocOpsMixin):
         self._watcher = None  # 由 deps 装配；start_watcher/stop_watcher 转发
         self._snapshots = None  # M2 git 快照服务，由 deps 装配
         self._suppress_snapshots = 0  # >0 时暂停自动快照（批量导入/迁移用）
+        # 本次打开时自愈过的项目（残留临时文件数、回滚中断的恢复、索引损坏重建），
+        # 由 info() 以 maintenance 字段透出，正常启动为空字典。
+        self._open_maintenance: Dict[str, Any] = {}
 
     # ------------------------------------------------------------------ lifecycle
     def bind_watcher(self, watcher) -> None:
@@ -162,6 +165,26 @@ class VaultService(NoteOpsMixin, FileOpsMixin, DocOpsMixin):
         需要强制重建时删除 ``.kwey/index.db`` 再打开即可（与索引损坏恢复一致）。
         """
         with self.lock:
+            # 启动一致性检查：① 上次恢复中断留下的 journal → 回滚；
+            # ② 崩溃残留的 *.kwey-tmp 原子写临时文件 → 清理；③ 索引损坏由
+            # IndexDatabase 在连接时隔离重建（此处只读取标记透出给 UI/排查）。
+            maintenance: Dict[str, Any] = {}
+            try:
+                from app.vault.backup import recover_interrupted_restore
+
+                if recover_interrupted_restore(self.paths.ensure_root()):
+                    maintenance["recovered_restore"] = True
+            except Exception:  # noqa: BLE001 —— 自愈失败不阻断打开
+                logger.exception("启动恢复中断的备份恢复失败")
+            try:
+                removed_tmp = self._cleanup_stale_temp_files()
+                if removed_tmp:
+                    maintenance["removed_temp_files"] = removed_tmp
+            except Exception:  # noqa: BLE001
+                logger.exception("清理残留临时文件失败")
+            if getattr(self.db, "repaired", False):
+                maintenance["index_repaired"] = True
+            self._open_maintenance = maintenance
             ready = False
             existing = 0
             try:
@@ -190,12 +213,35 @@ class VaultService(NoteOpsMixin, FileOpsMixin, DocOpsMixin):
             return info
 
     def info(self) -> Dict[str, Any]:
-        return {
+        data: Dict[str, Any] = {
             "name": self.paths.name,
             "path": str(self.paths.root) if self.paths.root else "",
             "note_count": self.db.count_notes(),
             "tag_count": len(self.db.tag_counts()),
         }
+        if self._open_maintenance:
+            data["maintenance"] = dict(self._open_maintenance)
+        return data
+
+    def _cleanup_stale_temp_files(self) -> int:
+        """清理上次写入被中断留下的 `*.kwey-tmp`（原子写临时文件）。
+
+        启动时不可能有本进程的写入进行中，残留的一律视为陈旧；跳过 `.kwey/.git/.trash`
+        （`templates/` 等用户目录照常清理）。返回清理数量。
+        """
+        root = self.paths.ensure_root()
+        removed = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in (".kwey", ".git", ".trash")]
+            for name in filenames:
+                if not name.endswith(".kwey-tmp"):
+                    continue
+                try:
+                    (Path(dirpath) / name).unlink()
+                    removed += 1
+                except OSError:
+                    continue
+        return removed
 
     # ------------------------------------------------------------------ self-write
     def _mark_self_write(self, rel: str) -> None:

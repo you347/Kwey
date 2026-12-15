@@ -57,6 +57,17 @@ NEWLY_GUARDED = [
     ("put", "/api/views/cell", {"json": {"path": "欢迎.md", "key": "探针", "value": "x"}}),
     ("delete", "/api/views/{slug}", {}),
     ("put", "/api/views/{slug}", {"json": {"definition": {"name": "探针"}}}),
+    # 整库备份 / 恢复（R1）
+    ("post", "/api/backup", {}),
+    ("post", "/api/backup/restore", {"json": {"name": "not-exist.zip", "confirm": True}}),
+    ("post", "/api/backup/restore-upload", {
+        "files": {"file": ("probe.zip", b"not a zip", "application/zip")},
+        "data": {"confirm": "true"},
+    }),
+    # 扩展预设（新库默认 / 首启向导 / 设置页一键预设）
+    ("post", "/api/extensions/preset", {"json": {"preset": "full"}}),
+    # 本地使用指标事件（默认不上传；只写 .kwey/usage-events.jsonl）
+    ("post", "/api/usage/event", {"json": {"name": "app_open"}}),
 ]
 
 SELF_GUARDED = [

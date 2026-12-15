@@ -1,4 +1,4 @@
-import { simulate, simulateLarge, relaxOnce, createCell, buildQuadTree, insertBody, subdivide, insertIntoChild, applyRepulsion, pushRepulsion, setLine, isLinkFocus, computeBounds } from './graph-layout.js';
+import { simulate, simulateLarge, relaxOnce, createCell, buildQuadTree, insertBody, subdivide, insertIntoChild, applyRepulsion, pushRepulsion, setLine, isLinkFocus, computeBounds, pseudoRandom, clamp, graphTopFolder, truncate } from './graph-layout.js';
 /* 图谱：自研力导向布局（全局浮层 + 右栏本地图谱），无第三方依赖。
  *
  * 渲染分两档：
@@ -1751,9 +1751,7 @@ function readPalette(root) {
 }
 
 function topFolder(path) {
-  const p = String(path || '').replace(/\\/g, '/');
-  const idx = p.indexOf('/');
-  return idx === -1 ? ROOT_FOLDER : p.slice(0, idx);
+  return graphTopFolder(path, ROOT_FOLDER);
 }
 
 function option(value, label) {
@@ -1770,22 +1768,6 @@ function span(text) {
   return el;
 }
 
-/** 基于种子的确定性伪随机 [0,1)，替代 Math.random 以免每次刷新位置乱跳。 */
-function pseudoRandom(seed) {
-  const v = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
-  return v - Math.floor(v);
-}
-
-function clamp(v, lo, hi) {
-  if (lo > hi) return (lo + hi) / 2;
-  return Math.max(lo, Math.min(hi, v));
-}
-
 function round(v) {
   return Math.round(v * 100) / 100;
-}
-
-function truncate(text, max) {
-  const s = String(text == null ? '' : text);
-  return s.length > max ? `${s.slice(0, max)}…` : s;
 }

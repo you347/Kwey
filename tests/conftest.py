@@ -39,6 +39,21 @@ def _isolate_vault_history():
         except OSError:
             pass
 
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_backups_dir(tmp_path_factory):
+    """整库备份默认写在用户数据目录：测试统一重定向到临时目录，绝不碰真实用户备份。"""
+    prev = os.environ.get("KWEY_BACKUPS_DIR")
+    path = tmp_path_factory.mktemp("kwey-backups")
+    os.environ["KWEY_BACKUPS_DIR"] = str(path)
+    try:
+        yield path
+    finally:
+        if prev is None:
+            os.environ.pop("KWEY_BACKUPS_DIR", None)
+        else:
+            os.environ["KWEY_BACKUPS_DIR"] = prev
+
 WELCOME = """---
 title: 欢迎
 tags: [入门/指南]

@@ -139,10 +139,14 @@ export function normalizeProposalDetail(raw) {
     currentVersion: raw && raw.current_version != null ? raw.current_version : null,
     policy: raw && raw.policy && typeof raw.policy === 'object' ? raw.policy : {},
     freshness: raw && raw.freshness && typeof raw.freshness === 'object' ? raw.freshness : {},
+    limits: raw && raw.limits && typeof raw.limits === 'object' ? raw.limits : {},
+    modelUsage: raw && raw.model_usage && typeof raw.model_usage === 'object' ? raw.model_usage : {},
+    runStatus: str(raw && raw.run_status),
   };
 }
 
 export function normalizeRun(r) {
+  const summary = r && r.summary && typeof r.summary === 'object' ? r.summary : {};
   return {
     id: str(r && (r.run_id ?? r.id)),
     dutyId: str(r && r.duty_id),
@@ -151,7 +155,8 @@ export function normalizeRun(r) {
     startedAt: timeVal(r && (r.started ?? r.started_at)),
     endedAt: timeVal(r && (r.ended ?? r.ended_at)),
     errorCode: str(r && r.error_code),
-    error: str(r && r.error),
+    error: str(r && r.error) || str(summary.reason),
+    summary,
     modelUsage: r && r.model_usage != null ? r.model_usage : null,
     opsCount: num(r && r.ops_count),
     proposalId: str(r && r.proposal_id),

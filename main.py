@@ -385,6 +385,8 @@ def _report_fatal() -> None:
     print(text)
     if not is_frozen():
         return
+    if sys.platform != "win32":
+        return
     try:
         import ctypes
 
@@ -457,7 +459,11 @@ def _run_diag() -> int:
         "git": probe("git", _git),
         "port_busy": {str(p): _port_busy(p) for p in (DEFAULT_PORT,)},
     }
-    core_ok = info["static"]["exists"] and info["static"]["index_html"] and info["webview"]["ok"]
+    # Windows 桌面壳必须可用（WebView2 是唯一窗口实现）；POSIX 上 pywebview 依赖系统
+    # GTK/WebKit，缺失时自动回退浏览器模式，--server 不受影响，故只强制静态资源。
+    core_ok = info["static"]["exists"] and info["static"]["index_html"]
+    if sys.platform == "win32":
+        core_ok = core_ok and info["webview"]["ok"]
 
     text = json.dumps(info, ensure_ascii=False, indent=2)
     try:

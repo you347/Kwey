@@ -17,6 +17,7 @@ console=False（窗口化）时没有控制台，main.py 会把 stdout/stderr �
 """
 
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
@@ -29,17 +30,10 @@ hiddenimports = collect_submodules("uvicorn")
 # "module 'ch_ppocr_v3_det' has no attribute 'TextDetector'"
 hiddenimports += collect_submodules("rapidocr_onnxruntime")
 hiddenimports += [
-    # pywebview：guilib 在函数内按平台选择实现，Windows 走 winforms + EdgeChromium
-    "webview.platforms.winforms",
-    "webview.platforms.edgechromium",
-    "webview.platforms.mshtml",
-    # pythonnet：Python.Runtime.dll 由 hooks-contrib 的 hook-clr 负责收集
-    "clr",
-    "pythonnet",
     # 运行期才 import 的可选能力
     "reportlab.pdfbase.cidfonts",
     "reportlab.pdfbase.ttfonts",
-    # 语义检索：sqlite-vec 的 vec0.dll 由三处收集，缺一处运行期就降级
+    # 语义检索：sqlite-vec 的 vec0/binaries 由三处收集，缺一处运行期就降级
     "sqlite_vec",
     "onnxruntime",
     "numpy",
@@ -51,6 +45,21 @@ hiddenimports += [
     "shapely",
     "six",
 ]
+if sys.platform == "win32":
+    # pywebview：guilib 在函数内按平台选择实现，Windows 走 winforms + EdgeChromium
+    hiddenimports += [
+        "webview.platforms.winforms",
+        "webview.platforms.edgechromium",
+        "webview.platforms.mshtml",
+        # pythonnet：Python.Runtime.dll 由 hooks-contrib 的 hook-clr 负责收集
+        "clr",
+        "pythonnet",
+    ]
+elif sys.platform == "darwin":
+    hiddenimports += ["webview.platforms.cocoa"]
+else:
+    # Linux 桌面依赖系统 WebKitGTK/GTK（python3-gi）；缺失时 main.py 自动回退浏览器模式
+    hiddenimports += ["webview.platforms.gtk", "webview.platforms.qt"]
 
 datas = [("static", "static")]
 # sqlite_vec.load() 按包内相对路径找 vec0.dll，必须原样带进包
@@ -101,7 +110,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="Kwey",
-    icon="static/icons/kwey.ico",
+    icon="static/icons/kwey.ico" if sys.platform == "win32" else None,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -315,7 +315,9 @@ def html_to_docx_bytes(fragment: str, template: Optional[Path] = None) -> bytes:
     import docx
 
     try:
-        doc = docx.Document(str(template)) if template else docx.Document()
+        # 用内存字节流作为模板：python-docx 1.2 会持有传入路径的文件句柄，
+        # 在 Windows 上导致随后的 os.replace 覆盖原文件时报 WinError 5。
+        doc = docx.Document(io.BytesIO(template.read_bytes())) if template else docx.Document()
         body = doc.element.body
         for child in list(body):
             # 保留 sectPr（页面尺寸/页边距），其余正文全部重建

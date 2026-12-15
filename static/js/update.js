@@ -60,10 +60,14 @@ function render(data, force) {
   }
   const url = /^https?:\/\//i.test(data.url || '') ? data.url : '';
   const size = data.latest_version ? `v${data.latest_version}` : data.latest;
+  const verified = data.verified === true;
+  const digest = verified && data.sha256
+    ? `<span class="settings-muted"> · 已验签 SHA-256 ${escapeHtml(String(data.sha256).slice(0, 12))}…</span>`
+    : '';
   status.innerHTML = `${current} → <b>${escapeHtml(size)}</b> 可用　` +
-    (url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">下载更新</a>` : '');
+    (url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">下载更新</a>` : '') + digest;
   status.dataset.tone = 'warn';
-  toast(`发现新版本 ${size}，可在设置 → 关于 查看`, 'info', 6000);
+  toast(`发现新版本 ${size}${verified ? '（已验签）' : ''}，可在设置 → 关于 查看`, 'info', 6000);
 }
 
 function escapeHtml(text) {

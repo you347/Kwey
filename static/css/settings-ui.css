@@ -773,3 +773,31 @@
   #settings-page .settings-row { min-height: 50px; padding: 8px 0; }
   #settings-page .appearance-swatch__preview { height: 52px; }
 }
+/* 整库备份与恢复（设置页 · 文件与目录） */
+#settings-page .backup-panel { display: grid; gap: 8px; padding: 12px 0 14px; }
+#settings-page .backup-hint { margin: 0; font-size: var(--fs-xs); line-height: 1.6; color: var(--su-text-3); }
+#settings-page .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#settings-page .backup-dir { margin: 0; font-family: var(--su-mono); font-size: var(--fs-2xs); color: var(--su-text-3); overflow-wrap: anywhere; }
+#settings-page .backup-status { margin: 0; font-size: var(--fs-xs); color: var(--su-text-2); }
+#settings-page .backup-list { display: grid; gap: 6px; margin-top: 4px; }
+#settings-page .backup-empty { margin: 0; padding: 12px; font-size: var(--fs-sm); color: var(--su-text-3); text-align: center; border: 1px dashed var(--su-border); border-radius: var(--su-radius-ctl); }
+#settings-page .backup-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--su-row); border: 1px solid var(--su-border); border-radius: var(--su-radius-ctl); }
+#settings-page .backup-item__main { min-width: 0; display: grid; gap: 3px; }
+#settings-page .backup-item__title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+#settings-page .backup-item__name { font-size: var(--fs-sm); color: var(--su-text); overflow-wrap: anywhere; }
+#settings-page .backup-item__meta { font-size: var(--fs-xs); color: var(--su-text-3); }
+#settings-page .backup-item__error { font-size: var(--fs-xs); color: var(--broken); }
+#settings-page .backup-item__actions { display: flex; gap: 6px; flex: none; }
+#settings-page .backup-tag { padding: 1px 8px; border-radius: var(--radius-pill); font-size: var(--fs-2xs); color: var(--su-text-2); background: var(--su-chip); white-space: nowrap; }
+#settings-page .backup-tag--pre-restore { color: var(--su-accent-text); background: var(--su-accent-soft); }
+#settings-page .backup-tag--uploaded { color: var(--su-text-2); background: var(--su-fill); }
+#settings-page .backup-tag--bad { color: var(--broken); background: color-mix(in srgb, var(--broken) 12%, transparent); }
+/* 扩展卡片 · 一键预设按钮行 */
+#settings-page .ext-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 4px; }
+#settings-page .ext-presets__label { font-size: var(--fs-xs); color: var(--su-text-3); }
+/* 我的使用回顾（本地指标） */
+#settings-page .usage-stats { display: grid; gap: 6px; padding: 4px 0 10px; }
+#settings-page .usage-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px;
+  font-size: var(--fs-xs); line-height: 1.5; }
+#settings-page .usage-row__label { color: var(--su-text-3); }
+#settings-page .usage-row__value { color: var(--su-text); overflow-wrap: anywhere; }

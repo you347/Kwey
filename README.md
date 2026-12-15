@@ -1,9 +1,9 @@
-# Kwey · 个人知识库（M1 + P1 + M2 + Wave A 全量 + A2 + F2）
+# Kwey · 个人知识库（v0.5.5）
 
 本地优先、文件为源、Agent 原生的个人知识库桌面软件（对标 Obsidian 基础体验）。
 **磁盘 Markdown 文件夹 = 唯一事实源**；SQLite（FTS5 / 链接图）与设置仅做索引/配置，可整库重建。
 
-> 当前进度：**M1（P0 13 项）+ P1 体验补全 + M2 Agent Link + Wave A（权限治理 / CLI / F1 知识编译 / F3 个人信息库 / A8 上下文工程）+ A2 混合检索 / WS 握手鉴权** 已完成。P2 与 F4（RAG/复习/剪藏等）仍按 `DESIGN.md` 规划。
+> 当前版本 **0.5.5**（单一真源 `app/__init__.py`）：M1 / P1 / M2 / Wave A·B·C / 文档与图片编辑 / 扩展层 / 前端体验升级已落地；剩余已知限制见文末「已知限制 / 未实现」，规划见 `DESIGN.md`。
 
 ---
 
@@ -121,6 +121,14 @@
 
 **窗口化体验（v0.4.2）**：PyInstaller 窗口化运行时统一为控制台子进程（git / soffice 等）加 `CREATE_NO_WINDOW` 与隐藏 `STARTUPINFO`，启动/加载/快照不再闪命令行黑框；源码运行不受影响。
 
+**整库备份与恢复（2026-12-15）**：设置页「文件与目录 → 整库备份与恢复」可一键把用户文件打包成 zip（存 `%LOCALAPPDATA%\Kwey\backups\<库名>-<hash>\`，可用 `KWEY_BACKUPS_DIR` 覆盖），或从列表/上传 zip 整库恢复。备份包含笔记、附件、模板、视图、画布等，**不含 `.kwey/`（索引/设置/模型凭据/令牌）、`.git/`、`.trash/` 与 `*.kwey-tmp`**；每个归档带清单 `.kwey/backup-manifest.json` 与 `.sha256` 侧车校验。恢复必须 `confirm=true`，先自动创建 `pre-restore` 备份并校验路径/大小/符号链接（拒绝目录穿越与保留目录条目），在写锁内换入文件（带 journal，交换中断会在下次打开自动回滚）后整库重建索引。接口：`GET /api/backup`（列表）、`POST /api/backup`（创建）、`POST /api/backup/restore`、`POST /api/backup/restore-upload`、`GET /api/backup/file?name=`（下载）。**启动一致性检查**：打开知识库时自动清理崩溃残留的 `*.kwey-tmp`、回滚中断的恢复；`index.db` 损坏（SQLite 报 not a database / malformed）会被隔离为 `index.db.corrupt-<时间>` 并自动整库重建，自愈情况通过 `GET /api/vault/info` 的 `maintenance` 字段透出。
+
+**默认精简预设与首启用途向导（2026-12-15）**：首次被 Kwey 打开的全新知识库（尚无 `.kwey/`）默认只开启「核心 + 视图/画布」，其余扩展组分在设置页「扩展与精简模式」里可随时开启；已有 `.kwey/` 的老库不写预设文件、保持全部启用零变化。首启向导扩为四步（选择知识库 → **使用方式** → 开启快照 → 模型接入）：按「写作与笔记 / 研究与阅读 / Agent 自动化」调用 `POST /api/extensions/preset` 切换预设，可跳过保留精简默认；预设定义唯一真源在 `app/extensions.py` 的 `PRESET_ENABLED`，设置页提供五个一键预设（精简默认 / 写作 / 研究 / Agent / 全部开启）。`GET /api/extensions` 返回 `presets` 与 `default_preset`；`PUT /api/extensions` 也接受 `preset` 字段。
+
+**待我审（值班统一入口，2026-12-15）**：值班 ribbon 按钮与命令面板入口统一名为「待我审」，打开默认落在「待我审」提案队列（同面板页签：职责 / 待我审 / 运行记录）。提案详情在批准前同屏展示**来源、变更 diff、受影响文件与成本预算**：`GET /api/duty/proposals/{id}` 新增 `limits`（职责每轮预算）、`model_usage`（关联运行的真实用量）与 `run_status`，前端新增「成本与预算」一条线与批准前两步确认框中的成本摘要；运行记录 `GET /api/duty/runs` 新增 `error`（失败原因，取自 `summary.reason`），失败/超预算运行行提供「重试」按钮（复用费用确认与配置版本检查，按当前职责重新入队，新运行不改旧记录）。
+
+**本地使用指标与使用回顾（2026-12-15）**：新增 `app/vault/usage_stats.py`：事件只写 `<vault>/.kwey/usage-events.jsonl`（事件名 + 时间 + 白名单数值 meta；**不记录笔记内容、路径或查询词，默认不上传**，位于 `.kwey/` 因此不进整库备份）。前端 `static/js/usage.js` 埋点：`app_open`（启动/打开库）、`note_open`（显式打开）、`search`（停稳 0.9s 计一次，meta 仅 mode/hits/total）、`search_open`、`rag_ask`、`rag_citation`。`GET /api/usage/summary?weeks=4` 汇总活跃（DAU/WAU/活跃天数）、次周留存、搜索后 30 秒内打开率、RAG 引用点击率、值班提案采纳率、人工审阅耗时中位数、值班周复用率与估算费用（从 `duty.db` 只读聚合）；返回带口径 `definitions`。设置页「关于 → 我的使用回顾（本地）」展示摘要；本地周报：`python tools/usage_report.py --vault "<库路径>" [--out report.md] [--json]`。接口 `POST /api/usage/event`（写令牌）与 `GET /api/usage/summary`（读令牌）。
+
 ## 快捷键
 
 | 组合 | 动作 | 组合 | 动作 |
@@ -177,15 +185,22 @@ MCP 客户端配置：传输选 **Streamable HTTP**，URL 填
 `tools/call` / `ping`；JSON-RPC 错误（如未知方法 `-32601`、畸形 JSON `-32700`）
 仍在 HTTP 200 响应体的 `error` 字段返回。
 
-## 打包分发（Windows）
+## 打包分发（Windows / Linux / macOS）
 
 ```bash
 python -m pip install -r requirements.txt pyinstaller
-python build.py                    # 产物：release/Kwey/（onedir）+ release/Kwey-<ver>-win64.zip
-python build.py --installer        # 额外生成安装包（需 Inno Setup 6，自动找 ISCC.exe）
+python build.py                    # onedir + release/Kwey-<ver>-<平台>.(zip|tar.gz)；找到私钥时自动签名
+python build.py --installer        # Windows 额外生成 Inno Setup 安装包（需 ISCC 6）
 python build.py --console          # 带控制台的调试版，便于看 traceback
-python build.py --skip-build       # 只重打 zip / 安装器，不重新跑 PyInstaller
+python build.py --skip-build       # 只重打归档/安装器，不重新跑 PyInstaller
+python build.py --sign-key release-signing.key   # 显式指定发布签名私钥
 ```
+
+- **平台标签**：Windows `win64`（zip）、Linux `linux-x64` / `linux-arm64`（tar.gz）、macOS `macos-arm64` / `macos-x64`（tar.gz）；tar.gz 保留主程序 `Kwey` 的 0755 可执行位。
+- **跨平台运行**：`--server`（纯服务模式）是跨平台核心路径，三端源码与冻结包都可直接用；桌面模式依赖 pywebview（Linux 需系统 GTK3 + WebKitGTK，如 `python3-gi` / `gir1.2-webkit2-4.1`；macOS 用系统 WKWebView），缺失时自动降级为浏览器模式，`--server` 不受影响。
+- **签名发布与更新验签**：`build.py` 找到私钥（`--sign-key` > `KWEY_SIGN_KEY` > 仓库根 `release-signing.key`）会生成 `release/SHA256SUMS` 与 `release/SHA256SUMS.sig`（Ed25519，纯 Python 实现零依赖）；更新器 `GET /api/update/check` 必须读到这两个文件并用 `app/update_trust.py` 公钥验签，通过后才返回下载链接与产物 SHA-256，缺签名/验签失败/哈希条目不匹配一律返回 `ok=false, has_update=false, verification=missing|failed` 拒绝提示下载。密钥生成/轮换与发布检查单见 [`docs/RELEASE-SIGNING.md`](./docs/RELEASE-SIGNING.md)。
+- **CI 跨平台产物**：`.github/workflows/ci.yml` 的 `build` job 在 `workflow_dispatch` / `v*` tag 时为 Ubuntu 与 macOS 打包、跑 `--server` 冒烟并以 artifact 上传（配置 `KWEY_SIGN_KEY` secret 时自动写入私钥并签名）；Windows 安装包仍在本地/Windows runner 用 `build.py --installer` 生成。
+- **编辑器内核**：默认 CodeMirror 6（`static/vendor/codemirror6/kwey-codemirror6.min.js`，一次性 IIFE、运行期零构建；产物由 `tools/editor` 的 esbuild 构建：`cd tools/editor && npm install && npm run build`）；设置页「常规 → 外观 → 编辑器内核」可切 `CodeMirror 5（兼容回退）`（`editor_engine: cm5`，刷新页面生效）。CM6 vendor 加载失败会自动回退 CM5，再失败降级增强 textarea；CM5 vendor 文件保留。
 
 - 安装包支持**自定义安装位置**（默认 `%LOCALAPPDATA%\Programs\Kwey`，向导中可改到任意当前用户可写目录，并记住上次位置）；安装标记写入 `HKCU\Software\Kwey`（`InstallDir` / `Version` / `InstalledAt`），安装器启动时读取标记（并兼容 Inno 自动维护的 Uninstall 项）判断已安装，提示重新安装/升级，**避免重复部署**。
 - 分发时**整个 `release/Kwey/` 目录一起给**（`Kwey.exe` 与 `_internal/` 必须同级）；或直接发 zip / 安装包。
@@ -229,7 +244,7 @@ Kwey/
 ├── static/
 │   ├── index.html          # 三栏 + ribbon + 面板 + 浮层 + 设置页 + 选择知识库/开屏
 │   ├── css/                # themes/base/layout/panels/shell/editor/splash
-│   ├── js/                 # 52 个 ES Module（无构建链），含 bases / diagnose / capture / inbox
+│   ├── js/                 # 84 个自有 ES Module（无构建链，tools/check_frontend.py 统计），含 bases / diagnose / capture / inbox
 │   └── vendor/codemirror/  # vendored CM5（缺失时自动降级增强 textarea）
 ├── tests/                  # pytest：解析器/索引/写路径/API/P1/M2/契约矩阵/视图/向量/体检
 └── docs/                   # ARCHITECTURE.md / PRD.md / PRODUCT-PLAN.md / QA-REPORT.md / 图
@@ -246,8 +261,9 @@ Kwey/
 ## 测试
 
 ```bash
-python -m pytest tests/ -v            # 全量：1500+ 用例（含 docx/图片编辑/OCR 集成测试）
-python -m pytest tests/ -m perf -v    # 仅性能基准
+python -m pytest tests/ -v            # 全量：tests/ 下全部用例（约 1700+，含 docx/图片编辑/OCR 集成测试）
+python tools/run_tests.py perf        # 仅性能基准（等价 pytest tests/ -m perf）
+python tools/bench.py                 # 规模基准（1k/10k/50k 合成库：建索引/搜索/重开/内存），见 docs/benchmarks/README.md
 ```
 
 ## 已知限制 / 未实现
@@ -274,12 +290,14 @@ python -m pytest tests/ -m perf -v    # 仅性能基准
 
 ## 工程闸门（Phase 2 / Phase 4）
 
-- **分层测试入口**：`python tools/run_tests.py fast`（日常改动，12 个核心测试文件白名单）、`full`（发版前全量）、`e2e`（真实浏览器）、`frontend`（静态检查 + E2E）。直接跑 `python -m pytest tests/ -q` 等价 `full`；真实浏览器 E2E 默认跳过，不影响单测速度。CI 见 `.github/workflows/ci.yml`（Windows + Linux × Python 3.11/3.12 矩阵）。
-- **fast 提速（实测 51s → pytest 内 13.4s / 含启动总墙钟约 16s）**：`run_tests.py fast` 设置 `KWEY_FAST_FIXTURES=1`，`tests/conftest.py` 据此启用三项加速——① 预建一份含完整索引的 vault 模板，每个用例只写笔记并复制 `index.db`/`duty.db`（`open_vault()` 命中 `index_ready_at` 后只做 `restore_graph`，省掉建表与全量扫描）；② session 级复用 app 与 HTTP 客户端，省掉每用例的路由注册；③ 快速模式跳过完整 lifespan（白名单不含 WS / 生命周期用例），每个用例仍复制到**独立** `tmp_path`，磁盘隔离不变。未设该变量时 fixture 逻辑与原来完全一致。`tools/check_frontend.py` 的 73 个模块语法检查改为并发（12 workers），5.8s → 1.5s，并用故意损坏的探针验证过不漏报、不误报。
-- **Phase 3 结构**：`app/runtime_context.py` 用不可变 `VaultRuntimeContext` 原子替换整组 vault 实例（`app.state.runtime` 是永不缓存旧实例的代理）；`VaultService` 门面只保留锁/索引/事件编排，笔记、文件、富文本三组操作分别在 `app/vault/{note_ops,file_ops,doc_ops}.py`；Agent 契约框架在 `app/agent/contract.py`，30 个工具实现在 `app/agent/tools/handlers.py`，`registry.py` 只保留注册表与 `invoke` 编排。第二批：`app/duty/schema.py`（值班 DDL 与状态机常量）、`app/agent/session_distill_{text,store}.py`（会话蒸馏算法层 / 草案存储层，原文件为 11 行门面）、`static/js/duty/normalize.js`（15 个纯归一化函数）、`static/js/graph-layout.js`（13 个力导向/几何函数）、`static/js/canvas-geometry.js`（缩放、包围盒、坐标与框选纯几何）。对外签名全部不变。
+- **分层测试入口**：`python tools/run_tests.py fast`（日常改动，15 个核心测试文件白名单）、`full`（发版前全量）、`e2e`（真实浏览器）、`frontend`（静态检查 + E2E）、`perf`（仅性能基准，1000 笔记搜索 ≤200ms / 切换器 ≤300ms，约 45s；同样包含在 full 与 CI 中）。直接跑 `python -m pytest tests/ -q` 等价 `full`；真实浏览器 E2E 默认跳过，不影响单测速度。CI 见 `.github/workflows/ci.yml`（Windows + Linux × Python 3.11/3.12 矩阵）。
+- **fast 提速（实测 51s → pytest 内 13.4s / 含启动总墙钟约 16s）**：`run_tests.py fast` 设置 `KWEY_FAST_FIXTURES=1`，`tests/conftest.py` 据此启用三项加速——① 预建一份含完整索引的 vault 模板，每个用例只写笔记并复制 `index.db`/`duty.db`（`open_vault()` 命中 `index_ready_at` 后只做 `restore_graph`，省掉建表与全量扫描）；② session 级复用 app 与 HTTP 客户端，省掉每用例的路由注册；③ 快速模式跳过完整 lifespan（白名单不含 WS / 生命周期用例），每个用例仍复制到**独立** `tmp_path`，磁盘隔离不变。未设该变量时 fixture 逻辑与原来完全一致。`tools/check_frontend.py` 的 84 个模块语法检查改为并发（12 workers），5.8s → 1.5s，并用故意损坏的探针验证过不漏报、不误报。
+- **Phase 3 结构**：`app/runtime_context.py` 用不可变 `VaultRuntimeContext` 原子替换整组 vault 实例（`app.state.runtime` 是永不缓存旧实例的代理）；`VaultService` 门面只保留锁/索引/事件编排，笔记、文件、富文本三组操作分别在 `app/vault/{note_ops,file_ops,doc_ops}.py`；Agent 契约框架在 `app/agent/contract.py`，29 个工具实现由 `app/agent/tools/handlers.py` 提供，`registry.py` 只保留注册表与 `invoke` 编排。第二批：`app/duty/schema.py`（值班 DDL 与状态机常量）、`app/agent/session_distill_{text,store}.py`（会话蒸馏算法层 / 草案存储层，原文件为 11 行门面）、`static/js/duty/normalize.js`（15 个纯归一化函数）、`static/js/graph-layout.js`（13 个力导向/几何函数）、`static/js/canvas-geometry.js`（缩放、包围盒、坐标与框选纯几何）。对外签名全部不变。
 - **面板级 E2E**：`tests/e2e/test_panels.py` 对值班 / 画布 / 图谱三类重面板做「点开 → 读 DOM → 关掉」验收，并在真实浏览器里动态 import 三个抽出的前端模块直接断言纯函数结果；同时收集 `pageerror`，拆分后出现未定义引用会立即失败。
-- **前端静态检查**：`python tools/check_frontend.py`，检查 70 个自有 ES module 的语法（`node --input-type=module --check`）、`innerHTML` 等危险 DOM sink 分类，并与 `tools/frontend-baseline.json` 对比防止膨胀/新增未转义插值；已由 `tests/test_frontend_lint.py` 纳入每次全量 pytest。基线按内容指纹记录，插入行号不会误报。
-- **真实浏览器冒烟**：`KWAY_E2E=1 python -m pytest tests/e2e -q`（10 个用例，约 20 秒，起真实 `main.py --server`；覆盖文件树、双链预览、改名重写、Ctrl+O/P/Shift+F、主题与标签刷新恢复、XSS 回归、精简模式边界）。**每次大改前端后必跑** `python tools/check_frontend.py --e2e`（lint + E2E 一次跑完）。
+- **前端静态检查**：`python tools/check_frontend.py`，检查 84 个自有 ES module 的语法（`node --input-type=module --check`）、`innerHTML` 等危险 DOM sink 分类，并与 `tools/frontend-baseline.json` 对比防止膨胀/新增未转义插值；已由 `tests/test_frontend_lint.py` 纳入每次全量 pytest。基线按内容指纹记录，插入行号不会误报。
+- **前端工程链（devDependency，轻量）**：`package.json` 只声明 `esbuild` 与 Node 脚本，运行时仍直载 `static/js` 原生 ES Module（零构建不变）。`npm install && npm test` 用 Node 内置 `node:test` 跑 `tests/js/*.test.mjs` 纯函数单测（值班格式、Bases 逻辑、聊天上下文、画布几何、图谱工具）；`npm run check`（`tools/frontend-build.mjs --check`）对 `app/splash/slides` 三个入口做真实 bundle（不落盘），能发现单文件语法检查漏掉的断导入（已借此修掉 `editor.refresh()` 未定义导出）。`tests/test_frontend_units.py` 已纳入 fast 与全量 pytest，CI 另跑 `npm ci / npm test / npm run check`。
+- **文档口径校验**：`python tools/check_docs.py` 校验 README 中的模块数、MCP 工具数、fast 白名单文件数、E2E 用例数与仓库实际一致，已由 `tests/test_docs_consistency.py` 纳入 fast 与全量 pytest；改这些数字时同步 README 即可。
+- **真实浏览器冒烟**：`KWAY_E2E=1 python -m pytest tests/e2e -q`（15 个用例，约 20 秒，起真实 `main.py --server`；覆盖文件树、双链预览、改名重写、Ctrl+O/P/Shift+F、主题与标签刷新恢复、XSS 回归、精简模式边界）。**每次大改前端后必跑** `python tools/check_frontend.py --e2e`（lint + E2E 一次跑完）。
 - **结构化日志**：`%LOCALAPPDATA%\Kwey\logs\telemetry.jsonl`（JSON Lines）。记录 `/api/*` 按模块的耗时与状态、慢请求、LLM 调用耗时/失败类型、SQLite 连接与锁等待、前端未捕获异常。测试可用 `KWEY_TELEMETRY_DIR` 重定向。
 - **核心内核 vs 扩展层**：清单唯一真源在 `app/extensions.py`（核心层始终启用、零回归；扩展层 8 组）。开关按 vault 存 `.kwey/extensions.json`，API 为 `GET/PUT /api/extensions`；设置页「常规 → 扩展与精简模式」可一键开启精简模式或单独关闭分组，收起对应命令面板入口，不删数据、不改后端路由。默认全部启用。
-- **仓库归档锚点**：`archive/website-and-agents-20261209` 分支保存站点与工具配置分离前的状态；三套官网仍随主仓库追踪（0.5.4 下载链接需要与发版版本同步），如需彻底移出 master，可从该分支找回后执行 `git rm --cached -r site site-v2 site-v3 .agents`。`.workbuddy/` 为工具数据目录，保留磁盘、勿删除。
+- **仓库边界**：三套官网（`site/` `site-v2/` `site-v3/`）、LeiBox 演示源与技能配置（`tools/leibox/` `.agents/` `skills-lock.json` `static/leibox-preview.html`）已移出主仓跟踪（磁盘保留、已忽略），归档分支 `archive/website-and-agents-20261215` 保存移出时的完整状态；运行时产物 `static/js/leibox/*.js` 与 `static/css/leibox.css` 仍入库。`.workbuddy/` 为工具数据目录，保留磁盘、勿删除。

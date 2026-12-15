@@ -33,8 +33,16 @@ jobs:
           pip install -r requirements.txt
           pip install pytest-timeout playwright
 
+      - name: 安装前端 devDependencies（esbuild）
+        run: npm ci
+
       - name: 前端静态检查（语法 + DOM sink 基线）
         run: python tools/check_frontend.py
+
+      - name: 前端纯函数单测 + esbuild 打包校验
+        run: |
+          npm test
+          npm run check
 
       - name: 快速套件（纯单测 + TestClient）
         run: python tools/run_tests.py fast
@@ -48,3 +56,61 @@ jobs:
           python tools/run_tests.py e2e
         env:
           KWAY_E2E: '1'
+
+  build:
+    name: ${{ matrix.os }} 打包产物
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: 打包并签名（有 KWEY_SIGN_KEY 时）
+        env:
+          KWEY_SIGN_KEY_CONTENT: ${{ secrets.KWEY_SIGN_KEY }}
+        run: |
+          if [ -n "$KWEY_SIGN_KEY_CONTENT" ]; then
+            printf '%s\n' "$KWEY_SIGN_KEY_CONTENT" > signing.key
+            python build.py --sign-key signing.key
+          else
+            python build.py
+          fi
+
+      - name: 服务模式冒烟（--server 跨平台）
+        shell: bash
+        run: |
+          BIN="release/Kwey/Kwey"
+          VDIR="$(mktemp -d)"
+          PORT=17699
+          "$BIN" --server --no-browser --vault "$VDIR" --port $PORT > server.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 80); do
+            if curl -sf "http://127.0.0.1:$PORT/api/health" -o health.json; then break; fi
+            sleep 0.5
+          done
+          python -c "import json; d=json.load(open('health.json')); assert d['data']['status']=='ok', d; print('health ok', d['data'].get('vault'))" || (cat server.log; exit 1)
+          kill $PID || true
+          wait $PID || true
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: kwey-${{ matrix.os }}
+          path: |
+            release/Kwey-*
+            release/SHA256SUMS
+            release/SHA256SUMS.sig
+          if-no-files-found: error

@@ -1326,3 +1326,7 @@ html:not([data-theme]) .km-wait__stage { filter: invert(1) hue-rotate(180deg); }
   .rag-turn--streaming .rag-turn__text::after { animation: none; opacity: 0.8; }
   .ds-ring__fg { transition: none; }
 }
+/* 待我审 · 成本与预算一条线 */
+.duty-cost-line { margin: 0; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--bg-alt); font-size: var(--fs-xs);
+  line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }

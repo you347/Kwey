@@ -293,6 +293,8 @@ def create_app(
     from app.api.routes_session import router as session_router
     from app.api.routes_telemetry import router as telemetry_router
     from app.api.routes_extensions import router as extensions_router
+    from app.api.routes_backup import router as backup_router
+    from app.api.routes_usage import router as usage_router
 
     # 写接口统一令牌校验：这些模块的写路由原本没有校验，在装配处统一挂上 write 级
     # 令牌依赖；在函数体内自行校验的模块不必列入，保持开放的路由及理由见
@@ -302,7 +304,7 @@ def create_app(
         canvas_router, docx_router, graph_router, health_router, history_router,
         image_router, plain_router, plugins_router, provenance_router, review_router,
         search_router, system_router, templates_router, trash_router, vaults_router,
-        vector_router, views_router,
+        vector_router, views_router, backup_router, usage_router,
     )
     # 读接口统一令牌校验：全部 /api/* GET 默认要求 read 级及以上令牌；打开知识库
     # 之前必须可用的 /api/health、/api/vaults/recent 保持开放（见 guard.READ_ROUTES_WITHOUT_TOKEN）。
@@ -315,7 +317,8 @@ def create_app(
         periodic_router, plugins_router, theme_router, rag_router, review_router,
         clip_router, import_router, views_router, vector_router, update_router,
         health_router, inbox_router, provenance_router, freshness_router, duty_router,
-        session_router, telemetry_router, extensions_router,
+        session_router, telemetry_router, extensions_router, backup_router,
+        usage_router,
     )
 
     app.include_router(system_router)
@@ -363,6 +366,8 @@ def create_app(
     app.include_router(session_router)     # C 会话蒸馏草案（预览 / 确认落地）
     app.include_router(telemetry_router)   # 前端错误上报 → 结构化日志
     app.include_router(extensions_router)  # 核心/扩展边界清单与开关
+    app.include_router(backup_router)      # 整库备份 / 恢复（zip + 校验和）
+    app.include_router(usage_router)       # 本地使用指标（事件 + 汇总，不上传）
 
     # ---------------------------------------------------------- 静态托管
     @app.middleware("http")

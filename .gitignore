@@ -6,6 +6,9 @@ out/
 *.exe
 *.manifest
 
+# Python / Node 依赖与本地环境
+node_modules/
+
 # Python 缓存
 __pycache__/
 *.py[cod]
@@ -53,3 +56,20 @@ site/.dev/
 site/.proto/
 site-v2/.dev/
 site-v3/.dev/
+
+# 发布签名私钥（离线备份，绝不入库）
+release-signing.key
+*.release-key
+
+# CM6 vendor 构建依赖（产物 static/vendor/codemirror6 已入库）
+tools/editor/node_modules/
+
+# 已移出主仓的官网与 LeiBox 演示源（磁盘保留，归档分支 archive/website-and-agents-20261215 可找回）
+/site/
+/site-v2/
+/site-v3/
+/.agents/
+/skills-lock.json
+/tools/leibox/
+/static/leibox-preview.html
+.venv/

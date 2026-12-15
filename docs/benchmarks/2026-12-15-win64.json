@@ -1,0 +1,201 @@
+{
+  "meta": {
+    "label": "win64-baseline",
+    "generated_at": "2026-12-15T19:56:11+0800",
+    "platform": "Windows-11-10.0.26100-SP0",
+    "python": "3.14.7",
+    "cpu": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "app_version": "0.5.5",
+    "git_commit": "90157fe",
+    "scales": [
+      1000,
+      10000
+    ]
+  },
+  "results": [
+    {
+      "scale": 1000,
+      "seed": 42,
+      "repeats": 5,
+      "generate_s": 1.136,
+      "vault_bytes": 935690,
+      "index_build_ms": 7150.7,
+      "note_count": 1000,
+      "index_build_ms_per_note": 7.151,
+      "index_db_mb": 7.75,
+      "vault_mb": 8.64,
+      "cold_open_reported_notes": 1000,
+      "incremental": {
+        "p50_ms": 21.99,
+        "min_ms": 21.29,
+        "max_ms": 24.45
+      },
+      "search": {
+        "p50_ms": 9.9,
+        "p95_ms": 13.3,
+        "max_ms": 14.47,
+        "by_query": [
+          {
+            "q": "项目评审",
+            "mode": "fts",
+            "p50_ms": 11.6,
+            "p95_ms": 12.35,
+            "server_p50_ms": 10.69,
+            "hits": 50,
+            "total": 251
+          },
+          {
+            "q": "知识管理 用户研究",
+            "mode": "fts",
+            "p50_ms": 9.9,
+            "p95_ms": 10.71,
+            "server_p50_ms": 9.15,
+            "hits": 50,
+            "total": 125
+          },
+          {
+            "q": "path:notes/g09 知识管理",
+            "mode": "fts",
+            "p50_ms": 3.6,
+            "p95_ms": 5.2,
+            "server_p50_ms": 2.84,
+            "hits": 25,
+            "total": 25
+          },
+          {
+            "q": "tag:主题/分类3",
+            "mode": "fts",
+            "p50_ms": 5.49,
+            "p95_ms": 6.91,
+            "server_p50_ms": 4.6,
+            "hits": 50,
+            "total": 125
+          },
+          {
+            "q": "file:笔记000999",
+            "mode": "fts",
+            "p50_ms": 1.08,
+            "p95_ms": 1.27,
+            "server_p50_ms": 0.43,
+            "hits": 1,
+            "total": 1
+          },
+          {
+            "q": "roadmap",
+            "mode": "fts",
+            "p50_ms": 13.05,
+            "p95_ms": 14.47,
+            "server_p50_ms": 12.3,
+            "hits": 50,
+            "total": 1000
+          },
+          {
+            "q": "项目评审",
+            "mode": "hybrid",
+            "p50_ms": 12.2,
+            "p95_ms": 13.3,
+            "server_p50_ms": 11.23,
+            "hits": 50,
+            "total": 251
+          }
+        ]
+      },
+      "rss_mb": 70.5,
+      "peak_rss_mb": 70.5,
+      "reopen_existing_ms": 381.7,
+      "reopen_note_count": 1000
+    },
+    {
+      "scale": 10000,
+      "seed": 42,
+      "repeats": 5,
+      "generate_s": 10.888,
+      "vault_bytes": 9376896,
+      "index_build_ms": 164032.0,
+      "note_count": 10000,
+      "index_build_ms_per_note": 16.403,
+      "index_db_mb": 39.44,
+      "vault_mb": 48.39,
+      "cold_open_reported_notes": 10000,
+      "incremental": {
+        "p50_ms": 47.57,
+        "min_ms": 37.94,
+        "max_ms": 50.32
+      },
+      "search": {
+        "p50_ms": 32.76,
+        "p95_ms": 67.31,
+        "max_ms": 68.06,
+        "by_query": [
+          {
+            "q": "项目评审",
+            "mode": "fts",
+            "p50_ms": 50.74,
+            "p95_ms": 59.29,
+            "server_p50_ms": 49.48,
+            "hits": 50,
+            "total": 2500
+          },
+          {
+            "q": "知识管理 用户研究",
+            "mode": "fts",
+            "p50_ms": 26.96,
+            "p95_ms": 27.8,
+            "server_p50_ms": 25.78,
+            "hits": 50,
+            "total": 1250
+          },
+          {
+            "q": "path:notes/g09 知识管理",
+            "mode": "fts",
+            "p50_ms": 32.76,
+            "p95_ms": 38.08,
+            "server_p50_ms": 31.63,
+            "hits": 50,
+            "total": 250
+          },
+          {
+            "q": "tag:主题/分类3",
+            "mode": "fts",
+            "p50_ms": 8.93,
+            "p95_ms": 10.09,
+            "server_p50_ms": 7.86,
+            "hits": 50,
+            "total": 1250
+          },
+          {
+            "q": "file:笔记009999",
+            "mode": "fts",
+            "p50_ms": 13.21,
+            "p95_ms": 13.69,
+            "server_p50_ms": 12.15,
+            "hits": 1,
+            "total": 1
+          },
+          {
+            "q": "roadmap",
+            "mode": "fts",
+            "p50_ms": 67.31,
+            "p95_ms": 68.06,
+            "server_p50_ms": 66.26,
+            "hits": 50,
+            "total": 10000
+          },
+          {
+            "q": "项目评审",
+            "mode": "hybrid",
+            "p50_ms": 35.02,
+            "p95_ms": 35.56,
+            "server_p50_ms": 33.97,
+            "hits": 50,
+            "total": 2500
+          }
+        ]
+      },
+      "rss_mb": 91.7,
+      "peak_rss_mb": 96.4,
+      "reopen_existing_ms": 6548.0,
+      "reopen_note_count": 10000
+    }
+  ]
+}

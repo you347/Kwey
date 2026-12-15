@@ -1664,3 +1664,67 @@ html[data-skin="aurora"] .markdown-body h2::before {
 html[data-skin="aurora"] .empty-cta--rich:focus-within {
   outline-color: color-mix(in srgb, var(--accent) 70%, var(--accent-2));
 }
+/* ---------------- CodeMirror 6（默认编辑器内核；vendored IIFE） ---------------- */
+.kwey-cm6 {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--font-editor);
+  line-height: var(--leading-body);
+  color: var(--text);
+  background: transparent;
+}
+.kwey-cm6 .cm-editor {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  color: var(--text);
+}
+.kwey-cm6 .cm-editor.cm-focused { outline: none; }
+.kwey-cm6 .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: var(--text);
+}
+.kwey-cm6 .cm-content {
+  padding: 14px 22px 28px 10px;
+  caret-color: var(--accent);
+}
+.kwey-cm6 .cm-line { padding: 0; }
+.kwey-cm6 .cm-gutters {
+  background: color-mix(in srgb, var(--bg-alt) 42%, transparent);
+  border-right: 1px solid var(--border-faint);
+  color: var(--text-dim);
+  font-size: calc(var(--font-editor) - 2px);
+  padding: 14px 0 26px;
+}
+.kwey-cm6 .cm-lineNumbers .cm-gutterElement {
+  padding: 0 10px 0 6px;
+  min-width: 34px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.kwey-cm6 .cm-activeLine { background: color-mix(in srgb, var(--bg-alt) 52%, transparent); }
+.kwey-cm6 .cm-activeLineGutter { background: color-mix(in srgb, var(--bg-alt) 52%, transparent); }
+.kwey-cm6 .cm-selectionBackground,
+.kwey-cm6 .cm-content ::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
+.kwey-cm6 .cm-cursor,
+.kwey-cm6 .cm-dropCursor {
+  border-left: 2px solid var(--accent) !important;
+  border-right: none;
+}
+.kwey-cm6 .cm-matchingBracket {
+  color: var(--accent-fg) !important;
+  background: var(--accent-faint);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.kwey-cm6 .cm-nonmatchingBracket { color: var(--broken) !important; }

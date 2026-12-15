@@ -35,12 +35,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
-import re
 import threading
-from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -62,20 +59,6 @@ SECTION_QUOTAS: Dict[str, float] = {
     "lessons": 0.2,
 }
 
-# 各分区默认 category / 时间衰减半衰期 / 过期阈值
-_DEFAULT_CATEGORY: Dict[str, str] = {
-    "projects": "project",
-    "profile": "preference",
-    "lessons": "practice",
-}
-
-# projects 衰减最快（项目会结束），profile 最稳定，lessons 按复用频率缓慢衰减
-HALF_LIFE_DAYS: Dict[str, float] = {
-    "projects": 7.0,
-    "profile": 180.0,
-    "lessons": 30.0,
-}
-
 STALE_DAYS: Dict[str, int] = {
     "projects": 30,
     "profile": 365,
@@ -86,9 +69,6 @@ DEFAULT_BUDGET = 4000
 MIN_BUDGET = 200
 MAX_BUDGET = 20000
 
-MIN_WEIGHT = 0.05   # 权重下限（再低没有注入价值）
-MAX_WEIGHT = 5.0    # 权重上限（防止单条记忆霸占配额）
-
 _DIRNAME = "memory"
 _SECTION_REL = ".kwey/memory/{section}.md"
 
@@ -96,132 +76,30 @@ _SECTION_REL = ".kwey/memory/{section}.md"
 # 否则并发的面板保存 / 闭环更新会互相覆盖（与 agent/auth.py 同一处理方式）。
 _LOCK = threading.RLock()
 
-# 列表条目：- 内容 / * 内容 / 1. 内容
-_BULLET_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+(?P<body>.+?)\s*$")
-# 行尾元数据注释
-_META_RE = re.compile(r"\s*<!--\s*(?P<meta>.+?)\s*-->\s*$")
-_META_SPLIT_RE = re.compile(r"\s*[·;；｜|]\s*")
-_META_PAIR_RE = re.compile(r"^(?P<key>[A-Za-z_]+)\s*[:=]\s*(?P<value>.*)$")
-
-
-# ---------------------------------------------------------------------- 工具
-def _now() -> datetime:
-    return datetime.now().astimezone()
-
-
-def _iso(dt: datetime) -> str:
-    """datetime → ISO 8601（本地时区、秒级）。"""
-    if dt.tzinfo is None:
-        dt = dt.astimezone()
-    return dt.astimezone().isoformat(timespec="seconds")
-
-
-def _parse_ts(value: Any) -> Optional[datetime]:
-    """宽松解析时间：ISO 字符串 / 日期 / 时间戳 / datetime（含 YAML 的 date）；失败返回 None。"""
-    if isinstance(value, datetime):
-        dt = value
-    elif isinstance(value, date):  # YAML ``last_used: 2026-11-10`` 会被解析成 date
-        dt = datetime(value.year, value.month, value.day)
-    elif isinstance(value, (int, float)):
-        try:
-            dt = datetime.fromtimestamp(float(value))
-        except (OverflowError, OSError, ValueError):
-            return None
-    elif isinstance(value, str) and value.strip():
-        text = value.strip().replace("Z", "+00:00")
-        try:
-            dt = datetime.fromisoformat(text)
-        except ValueError:
-            try:
-                dt = datetime.strptime(text[:10], "%Y-%m-%d")
-            except ValueError:
-                return None
-    else:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.astimezone()  # 无时区按本地时间处理
-    return dt
-
-
-def _norm(text: str) -> str:
-    """去重归一化：大小写 / 空白 / 常见标点不计差异。"""
-    lowered = str(text or "").lower()
-    stripped = re.sub(r"[\s，。！？、,.!?;；:：\"'“”‘’（）()\[\]【】<>《》·…—-]+", "", lowered)
-    return stripped
-
-
-def _similar(a: str, b: str) -> float:
-    """相似度（0~1）：归一化相等 → 1；一方是另一方的「精简版」→ 1；其余 → 0。
-
-    刻意不用 difflib 的编辑距离：中文里一字之差（「低价值」/「高价值」）相似度就有
-    0.9，按阈值合并会把不同记忆吞掉。这里只认「完全同义」与「包含关系」，
-    保证去重可预期、不丢信息。
-    """
-    na, nb = _norm(a), _norm(b)
-    if not na or not nb:
-        return 0.0
-    if na == nb:
-        return 1.0
-    short, long = (na, nb) if len(na) <= len(nb) else (nb, na)
-    if len(short) < 8:
-        return 0.0
-    if short in long and len(short) / len(long) >= 0.85:
-        return 1.0
-    return 0.0
-
-
-def _clip_weight(value: Any, default: float = 1.0) -> float:
-    try:
-        weight = float(value)
-    except (TypeError, ValueError):
-        return default
-    return round(max(MIN_WEIGHT, min(MAX_WEIGHT, weight)), 3)
-
-
-def _title_of(path: Any) -> str:
-    """vault 相对路径 → 笔记标题（去目录与扩展名）。"""
-    text = str(path or "").replace("\\", "/").strip()
-    name = text.rsplit("/", 1)[-1]
-    return re.sub(r"\.(md|markdown)$", "", name, flags=re.IGNORECASE) or text or "未命名"
-
-
-def _norm_path(path: Any) -> str:
-    text = str(path or "").replace("\\", "/").strip().lstrip("./")
-    return re.sub(r"\.(md|markdown)$", "", text, flags=re.IGNORECASE)
-
-
-def _make_id(section: str, content: str) -> str:
-    digest = hashlib.sha1(f"{section}\x00{_norm(content)}".encode("utf-8")).hexdigest()
-    return f"m-{digest[:8]}"
-
-
-# ---------------------------------------------------------------------- 条目
-@dataclass
-class MemoryEntry:
-    """单条记忆。``section`` 只在内存里标注来源分区，不写入文件。"""
-
-    id: str
-    category: str
-    content: str
-    weight: float = 1.0
-    last_used: str = ""
-    source: str = "manual"
-    section: str = field(default="", compare=False)
-
-    def to_dict(self, score: Optional[float] = None) -> Dict[str, Any]:
-        data: Dict[str, Any] = {
-            "id": self.id,
-            "category": self.category,
-            "content": self.content,
-            "weight": self.weight,
-            "last_used": self.last_used,
-            "source": self.source,
-            "section": self.section,
-        }
-        if score is not None:
-            data["score"] = score
-        return data
-
+from app.memory.store_model import (  # noqa: F401 —— 公开/半公开名字保持可从此模块导入
+    HALF_LIFE_DAYS,
+    MAX_CONTENT,
+    MemoryEntry,
+    _clip_weight,
+    _iso,
+    _make_id,
+    _norm,
+    _norm_path,
+    _now,
+    _parse_ts,
+    _similar,
+    _title_of,
+    build_entry,
+    clean_content,
+    entry_from_line,
+    entry_from_mapping,
+    escape_content,
+    meta_comment,
+    parse_meta,
+    score_entry,
+    split_surrounding,
+    trim_blank_edges,
+)
 
 class MemoryStore:
     """``<vault>/.kwey/memory/`` 三分区记忆库。
@@ -285,14 +163,14 @@ class MemoryStore:
         raw_entries = metadata.get("entries")
         if isinstance(raw_entries, list):
             for item in raw_entries:
-                entry = self._entry_from_mapping(item, section, fallback)
+                entry = entry_from_mapping(item, section, fallback)
                 if entry is None:
                     continue
                 entries.append(entry)
                 seen.add(_norm(entry.content))
 
         for line in body.splitlines():
-            entry = self._entry_from_line(line, section, fallback)
+            entry = entry_from_line(line, section, fallback)
             if entry is None or _norm(entry.content) in seen:
                 continue
             entries.append(entry)
@@ -300,104 +178,6 @@ class MemoryStore:
             if len(entries) >= 1000:  # 防御异常文件（正常几十条）
                 break
         return entries
-
-    def _entry_from_mapping(
-        self, item: Any, section: str, fallback: datetime
-    ) -> Optional[MemoryEntry]:
-        if isinstance(item, str):
-            content, meta = item, {}
-        elif isinstance(item, dict):
-            content, meta = item.get("content"), item
-        else:
-            return None
-        try:
-            text = self._clean_content(content)
-        except ValueError:
-            return None
-        return self._build_entry(
-            section,
-            text,
-            id_value=meta.get("id"),
-            category=meta.get("category"),
-            weight=meta.get("weight"),
-            last_used=meta.get("last_used"),
-            source=meta.get("source"),
-            fallback=fallback,
-        )
-
-    def _entry_from_line(
-        self, line: str, section: str, fallback: datetime
-    ) -> Optional[MemoryEntry]:
-        stripped = line.strip()
-        if not stripped or stripped.startswith(("#", ">", "```")):
-            return None
-        match = _BULLET_RE.match(stripped)
-        if not match:
-            return None
-        body = match.group("body")
-        meta: Dict[str, str] = {}
-        meta_match = _META_RE.search(body)
-        if meta_match:
-            body = body[: meta_match.start()].strip()
-            meta = self._parse_meta(meta_match.group("meta"))
-        try:
-            text = self._clean_content(body)
-        except ValueError:
-            return None
-        return self._build_entry(
-            section,
-            text,
-            id_value=meta.get("id"),
-            category=meta.get("category"),
-            weight=meta.get("weight"),
-            last_used=meta.get("last_used"),
-            source=meta.get("source"),
-            fallback=fallback,
-        )
-
-    @staticmethod
-    def _parse_meta(raw: str) -> Dict[str, str]:
-        result: Dict[str, str] = {}
-        for chunk in _META_SPLIT_RE.split(raw or ""):
-            pair = _META_PAIR_RE.match(chunk.strip())
-            if pair:
-                result[pair.group("key").strip().lower()] = pair.group("value").strip()
-        return result
-
-    def _build_entry(
-        self,
-        section: str,
-        content: str,
-        *,
-        id_value: Any = None,
-        category: Any = None,
-        weight: Any = None,
-        last_used: Any = None,
-        source: Any = None,
-        fallback: Optional[datetime] = None,
-    ) -> MemoryEntry:
-        entry_id = str(id_value or "").strip()[:40] or _make_id(section, content)
-        cat = str(category or "").strip()[:32] or _DEFAULT_CATEGORY[section]
-        src = str(source or "").strip()[:32] or "manual"
-        ts = _parse_ts(last_used) or fallback or _now()
-        return MemoryEntry(
-            id=entry_id,
-            category=cat,
-            content=content,
-            weight=_clip_weight(weight),
-            last_used=_iso(ts),
-            source=src,
-            section=section,
-        )
-
-    def _clean_content(self, content: Any) -> str:
-        """单条内容规范化：去首尾空白、压成单行（列表条目不允许换行）。"""
-        text = re.sub(r"\s+", " ", str(content or "")).strip()
-        if not text:
-            raise ValueError("记忆内容不能为空")
-        if len(text) > self.MAX_CONTENT:
-            raise ValueError(f"单条记忆过长（上限 {self.MAX_CONTENT} 字）")
-        return text
 
     # ------------------------------------------------------------------ write
     def write(self, section: str, entries: Iterable[MemoryEntry]) -> Dict[str, Any]:
@@ -420,14 +200,14 @@ class MemoryStore:
                 old_text = ""
             if old_text:
                 metadata, old_body = fm_mod.parse_frontmatter(old_text)
-                preamble, postamble = self._split_surrounding(old_body)
+                preamble, postamble = split_surrounding(old_body)
         metadata = dict(metadata)
         metadata.pop("entries", None)  # 规范化后不再使用 frontmatter 条目
         metadata["section"] = section
         metadata["updated"] = _iso(_now())
 
-        preamble = self._trim_blank_edges(preamble)
-        postamble = self._trim_blank_edges(postamble)
+        preamble = trim_blank_edges(preamble)
+        postamble = trim_blank_edges(postamble)
         if not preamble:
             percent = int(round(self.QUOTAS[section] * 100))
             preamble = [
@@ -437,7 +217,7 @@ class MemoryStore:
             ]
 
         block = [
-            f"- {self._escape_content(entry.content)} {self._meta_comment(entry)}"
+            f"- {escape_content(entry.content)} {meta_comment(entry)}"
             for entry in items
         ]
         lines = list(preamble)
@@ -457,47 +237,10 @@ class MemoryStore:
             "count": len(items),
         }
 
-    @staticmethod
-    def _split_surrounding(body: str) -> Tuple[List[str], List[str]]:
-        """把正文切成「条目块之前 / 之后」两段，用于保留用户手写的散文与备注。"""
-        lines = body.splitlines()
-        bullet_idx = [i for i, line in enumerate(lines) if _BULLET_RE.match(line.strip())]
-        if not bullet_idx:
-            return lines, []
-        return lines[: bullet_idx[0]], lines[bullet_idx[-1] + 1:]
-
-    @staticmethod
-    def _trim_blank_edges(lines: List[str]) -> List[str]:
-        result = list(lines)
-        while result and not result[0].strip():
-            result.pop(0)
-        while result and not result[-1].strip():
-            result.pop()
-        return result
-
-    @staticmethod
-    def _escape_content(content: str) -> str:
-        """避免正文里的 ``-->`` 提前闭合元数据注释。"""
-        return content.replace("-->", "—>")
-
-    @staticmethod
-    def _meta_comment(entry: MemoryEntry) -> str:
-        return (
-            "<!-- "
-            f"id: {entry.id} · category: {entry.category} · weight: {entry.weight:g}"
-            f" · last_used: {entry.last_used} · source: {entry.source}"
-            " -->"
-        )
-
     # ------------------------------------------------------------------ 评分
     @staticmethod
     def score(entry: MemoryEntry, section: str, now: Optional[datetime] = None) -> float:
-        """排序分 = weight × 时间衰减（按分区半衰期做指数衰减）。"""
-        now = now or _now()
-        ts = _parse_ts(entry.last_used) or now
-        age_days = max(0.0, (now - ts).total_seconds() / 86400.0)
-        half_life = HALF_LIFE_DAYS.get(section, 30.0)
-        return round(entry.weight * (0.5 ** (age_days / half_life)), 4)
+        return score_entry(entry, section, now)
 
     def _sorted_entries(
         self, section: str, now: Optional[datetime] = None
@@ -520,11 +263,11 @@ class MemoryStore:
     ) -> Dict[str, Any]:
         """新增或合并一条记忆（去重：归一化相等，或一方是另一方的精简版）。"""
         section = self._check(section)
-        text = self._clean_content(content)
+        text = clean_content(content)
         now = now or _now()
         with self._lock:
             entries = self.read(section)
-            candidate = self._build_entry(
+            candidate = build_entry(
                 section,
                 text,
                 category=category,
@@ -559,8 +302,8 @@ class MemoryStore:
         entries: List[MemoryEntry] = []
         for item in items:
             if isinstance(item, dict):
-                text = self._clean_content(item.get("content"))
-                entry = self._build_entry(
+                text = clean_content(item.get("content"))
+                entry = build_entry(
                     section,
                     text,
                     id_value=item.get("id"),
@@ -572,9 +315,9 @@ class MemoryStore:
                 )
             else:
                 if isinstance(item, MemoryEntry):
-                    entry = self._build_entry(
+                    entry = build_entry(
                         section,
-                        self._clean_content(item.content),
+                        clean_content(item.content),
                         id_value=item.id,
                         category=item.category,
                         weight=item.weight,
@@ -583,8 +326,8 @@ class MemoryStore:
                         fallback=now,
                     )
                 else:
-                    text = self._clean_content(item)
-                    entry = self._build_entry(
+                    text = clean_content(item)
+                    entry = build_entry(
                         section, text, weight=1.0, last_used=now,
                         source=source, fallback=now,
                     )

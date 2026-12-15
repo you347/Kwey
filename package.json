@@ -1,0 +1,15 @@
+{
+  "name": "kwey-frontend",
+  "private": true,
+  "version": "0.5.5",
+  "description": "Kwey 前端工程链：运行时仍直载 static/js 原生 ES Module；本包只负责纯函数单测（node --test）与 esbuild 打包校验。",
+  "type": "module",
+  "scripts": {
+    "test": "node tools/run-js-tests.mjs",
+    "check": "node tools/frontend-build.mjs --check",
+    "build": "node tools/frontend-build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

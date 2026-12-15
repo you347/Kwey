@@ -15,12 +15,15 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -46,6 +49,58 @@ def project_version() -> str:
     return match.group(1) if match else "0.0.0"
 
 
+def platform_tag(system: str | None = None, machine: str | None = None) -> str:
+    """当前平台发布标签：win64 / linux-x64 / linux-arm64 / macos-arm64 ..."""
+    system = system or sys.platform
+    raw = (machine or platform.machine() or "").lower()
+    if raw in ("amd64", "x86_64", "x64"):
+        arch = "x64"
+    elif raw in ("arm64", "aarch64"):
+        arch = "arm64"
+    else:
+        arch = raw or "unknown"
+    if system == "win32":
+        return "win64" if arch == "x64" else f"win-{arch}"
+    if system == "darwin":
+        return f"macos-{arch}"
+    return f"linux-{arch}"
+
+
+def bundle_exe_name(system: str | None = None) -> str:
+    return "Kwey.exe" if (system or sys.platform) == "win32" else "Kwey"
+
+
+def release_archive_name(
+    version: str, system: str | None = None, machine: str | None = None
+) -> str:
+    tag = platform_tag(system, machine)
+    ext = "zip" if (system or sys.platform) == "win32" else "tar.gz"
+    return f"Kwey-{version}-{tag}.{ext}"
+
+
+def make_tar(folder: Path, target: Path) -> Path:
+    """打便携 tar.gz（POSIX 保持顶层目录名与可执行位）。"""
+    if target.exists():
+        target.unlink()
+
+    def _normalize(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        # Windows 文件系统不保存可执行位：主程序显式给 0755，保证 Linux/macOS 解压可运行
+        if info.name == f"{folder.name}/Kwey":
+            info.mode = 0o755
+        return info
+
+    with tarfile.open(target, "w:gz", compresslevel=9) as tf:
+        tf.add(folder, arcname=folder.name, filter=_normalize)
+    print(f"[build] tar.gz: {target} ({target.stat().st_size / 1024 / 1024:.1f} MB)")
+    return target
+
+
+def make_archive(folder: Path, target: Path) -> Path:
+    if target.name.endswith(".zip"):
+        return make_zip(folder, target)
+    return make_tar(folder, target)
+
+
 def make_zip(folder: Path, target: Path) -> Path:
     """打便携 zip（保持顶层目录名 Kwey/）。"""
     if target.exists():
@@ -59,6 +114,61 @@ def make_zip(folder: Path, target: Path) -> Path:
             total += path.stat().st_size
     print(f"[build] zip: {target} ({target.stat().st_size / 1024 / 1024:.1f} MB, 源 {total / 1024 / 1024:.1f} MB)")
     return target
+
+
+def resolve_sign_key(cli_key: str = "") -> Path | None:
+    """找发布签名私钥：命令行 --sign-key > 环境 KWEY_SIGN_KEY > 仓库根 release-signing.key。"""
+    if cli_key:
+        path = Path(cli_key)
+        return path if path.is_file() else None
+    env = os.environ.get("KWEY_SIGN_KEY", "").strip()
+    if env:
+        path = Path(env)
+        return path if path.is_file() else None
+    default = ROOT / "release-signing.key"
+    return default if default.is_file() else None
+
+
+def sign_release(artifacts: list[Path], key_path: Path, out_dir: Path | None = None) -> int:
+    """生成 SHA256SUMS 与 Ed25519 签名（SHA256SUMS.sig），供更新器离线验签。"""
+    from app.update_sign import public_key_from_seed, seed_from_hex, sign as ed_sign
+
+    artifacts = [Path(p) for p in artifacts if Path(p).is_file()]
+    if not artifacts:
+        print("[build] 没有可签名的发布产物")
+        return 1
+    out = Path(out_dir) if out_dir is not None else ROOT / "release"
+    out.mkdir(parents=True, exist_ok=True)
+    key_text = ""
+    for line in key_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            key_text = line
+            break
+    try:
+        seed = seed_from_hex(key_text)
+    except ValueError as exc:
+        print(f"[build] 签名私钥格式错误: {exc}")
+        return 1
+    entries: dict[str, str] = {}
+    import hashlib
+
+    for path in artifacts:
+        digest = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        entries[path.name] = digest.hexdigest()
+    manifest = "".join(f"{entries[name]}  {name}\n" for name in sorted(entries)).encode("utf-8")
+    signature = ed_sign(manifest, seed)
+    manifest_path = out / "SHA256SUMS"
+    sig_path = out / "SHA256SUMS.sig"
+    manifest_path.write_bytes(manifest)
+    sig_path.write_text(base64.b64encode(signature).decode("ascii") + "\n", encoding="utf-8")
+    print(f"[build] 已签名: {manifest_path} + {sig_path}（公钥 {public_key_from_seed(seed).hex()[:16]}…）")
+    for line in manifest.decode("utf-8").splitlines():
+        print("  " + line)
+    return 0
 
 
 def find_iscc() -> str | None:
@@ -82,6 +192,9 @@ def find_iscc() -> str | None:
 
 
 def build_installer(version: str) -> int:
+    if sys.platform != "win32":
+        print("[build] 安装包仅支持 Windows（Inno Setup）；当前平台跳过")
+        return 0
     iscc = find_iscc()
     if not iscc:
         print("[build] 未找到 Inno Setup（ISCC.exe）。安装后重试：")
@@ -108,6 +221,7 @@ def main() -> int:
     parser.add_argument("--installer", action="store_true", help="编译 Inno Setup 安装包")
     parser.add_argument("--skip-build", action="store_true", help="复用已有 release/Kwey")
     parser.add_argument("--no-zip", action="store_true", help="不生成便携 zip")
+    parser.add_argument("--sign-key", default="", help="发布签名私钥（hex seed）；缺省读 KWEY_SIGN_KEY 或 release-signing.key")
     args = parser.parse_args()
 
     version = project_version()
@@ -128,7 +242,7 @@ def main() -> int:
             print("[build] 打包失败")
             return result.returncode
 
-    exe = (ROOT / args.dist / "Kwey" / "Kwey.exe").resolve()
+    exe = (ROOT / args.dist / "Kwey" / bundle_exe_name()).resolve()
     if not exe.is_file():
         print(f"[build] 未找到产物: {exe}")
         return 1
@@ -145,13 +259,18 @@ def main() -> int:
         print("[build] 自检输出无法解析，请手工运行 Kwey.exe --diag")
         return 1
 
-    checks = {
+    win = sys.platform == "win32"
+    checks: dict[str, bool] = {
         "static": info["static"]["exists"] and info["static"]["index_html"],
-        "webview": info["webview"]["ok"],
-        "edgechromium": info["edgechromium"]["ok"],
-        "clr": info["clr"]["ok"],
     }
+    if win:
+        checks.update({
+            "webview": info["webview"]["ok"],
+            "edgechromium": info["edgechromium"]["ok"],
+            "clr": info["clr"]["ok"],
+        })
     optional = {
+        "webview": (info.get("webview") or {}).get("ok", False),
         "sqlite_vec": (info.get("sqlite_vec") or {}).get("ok", False),
         "onnxruntime": (info.get("onnxruntime") or {}).get("ok", False),
         "embed_model": (info.get("embed_model") or {}).get("ok", False),
@@ -167,13 +286,31 @@ def main() -> int:
         print("[build] 自检未通过：该产物在目标机器上可能无法启动")
         return 1
 
+    artifacts: list[Path] = []
     if not args.no_zip:
-        make_zip(exe.parent, ROOT / args.dist / f"Kwey-{version}-win64.zip")
+        archive = ROOT / args.dist / release_archive_name(version)
+        artifacts.append(make_archive(exe.parent, archive))
 
     if args.installer:
-        return build_installer(version)
+        code = build_installer(version)
+        if code != 0:
+            return code
+        setup = ROOT / args.dist / f"Kwey-{version}-win64-setup.exe"
+        if setup.is_file():
+            artifacts.append(setup)
 
-    print("[build] 完成。分发时请整目录打包（Kwey.exe 与 _internal 必须同级），或用 --installer 出安装包。")
+    sign_key = resolve_sign_key(args.sign_key)
+    if sign_key and artifacts:
+        if sign_release(artifacts, sign_key) != 0:
+            return 1
+    elif sign_key:
+        print("[build] 未生成便携归档/安装包，跳过签名")
+    else:
+        print("[build] 警告：未找到发布签名私钥（--sign-key / KWEY_SIGN_KEY / release-signing.key），产物未签名。")
+        print("[build] 发布前请运行 tools/release_sign.py keygen 并把公钥填入 app/update_trust.py；否则更新器会拒绝展示下载。")
+
+    exe_name = bundle_exe_name()
+    print(f"[build] 完成。分发时请整目录打包（{exe_name} 与 _internal 必须同级），或用 --installer 出安装包。")
     return 0
 
 

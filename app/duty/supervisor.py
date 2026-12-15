@@ -473,6 +473,8 @@ class DutySupervisor:
                     "started_at": run.get("started_at"),
                     "ended_at": run.get("ended_at"),
                     "error_code": run.get("error_code"),
+                    # 失败原因：运行时把可读原因写入 summary.reason；显式透出给「待我审」运行记录
+                    "error": str((run.get("summary") or {}).get("reason") or ""),
                     "model_usage": dict(run.get("model_usage") or {}),
                     "summary": dict(run.get("summary") or {}),
                     "proposal_id": str(proposal["proposal_id"]) if proposal else "",
@@ -532,6 +534,12 @@ class DutySupervisor:
         if proposal is None:
             raise KeyError(proposal_id)
         data = self._proposal_summary(proposal)
+        try:
+            self.ensure_seeded()  # 首次读取详情也可能尚未经概览播种职责定义
+        except Exception:  # noqa: BLE001 —— 播种失败只影响预算展示，不阻断详情
+            pass
+        run = self.store.get_run(str(proposal.get("run_id") or "")) or {}
+        definition = self.store.get_definition(str(run.get("duty_id") or "")) or {}
         conflicts = (
             self.applier.manifest_conflicts(proposal)
             if str(proposal.get("status")) in ("pending", "applying", "partial", "uncertain")
@@ -554,6 +562,13 @@ class DutySupervisor:
                 ),
                 "policy": {},
                 "freshness": self._freshness_check(proposal),
+                # 「待我审」批准前同屏展示成本：职责预算 + 本轮运行用量（来自运行记录，不重新计费）
+                "limits": {
+                    str(k): int(v)
+                    for k, v in dict(definition.get("limits") or {}).items()
+                },
+                "model_usage": dict(run.get("model_usage") or {}),
+                "run_status": str(run.get("status") or ""),
             }
         )
         return data

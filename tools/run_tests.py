@@ -5,6 +5,7 @@
     python tools/run_tests.py full       # 发版前：全量（含性能基准、向量/PDF/OCR 集成）
     python tools/run_tests.py e2e        # 真实浏览器冒烟（自动设 KWAY_E2E=1）
     python tools/run_tests.py frontend   # 静态检查 + E2E 一条命令
+    python tools/run_tests.py perf       # 仅性能基准（1000 笔记搜索 ≤200ms 等，约 45s）
 
 fast 套件通过 ``-m`` 与 ``--ignore`` 排除重型/真实进程用例；不改动任何测试文件，
 因此不会影响 ``pytest tests/`` 的全量语义。
@@ -38,7 +39,11 @@ CORE_FILES = [
     "tests/test_extensions.py",       # 核心/扩展边界
     "tests/test_telemetry.py",        # 结构化日志
     "tests/test_frontend_lint.py",    # 前端静态检查
+    "tests/test_frontend_units.py",   # 前端纯函数单测（node:test）+ esbuild 打包校验
+    "tests/test_docs_consistency.py", # README 数字口径校验
     "tests/test_contract.py",         # Agent 能力契约
+    "tests/test_backup.py",           # 整库备份 / 恢复 / 启动自愈
+    "tests/test_index_optimizations.py",  # 批量事务 / FTS rowid 映射 / 并发预读
 ]
 
 
@@ -61,12 +66,15 @@ def build(suite: str):
         return cmd, {**os.environ, "KWAY_E2E": "1"}
     if suite == "frontend":
         return [sys.executable, "tools/check_frontend.py", "--e2e"], None
+    if suite == "perf":
+        cmd = PYTEST + ["tests/", "-q", "-m", "perf", "--basetemp", _basetemp(suite)]
+        return cmd, None
     raise SystemExit(f"未知套件：{suite}")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Kwey 分层测试入口")
-    ap.add_argument("suite", choices=["fast", "full", "e2e", "frontend"])
+    ap.add_argument("suite", choices=["fast", "full", "e2e", "frontend", "perf"])
     args = ap.parse_args()
     cmd, env = build(args.suite)
     print(f"[{args.suite}] " + " ".join(cmd))

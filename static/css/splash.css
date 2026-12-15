@@ -685,3 +685,6 @@
   .wizard__pane { animation: none; }
   .splash__meter-fill { transition: none; }
 }
+/* 首启向导 · 使用方式步骤 */
+.wizard__purposes { display: grid; gap: 6px; margin: 0 0 var(--sp-3); }
+.wizard__purpose { width: 100%; text-align: left; white-space: normal; line-height: 1.5; }

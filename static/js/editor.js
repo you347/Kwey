@@ -1,4 +1,5 @@
-/* 编辑器：CodeMirror(vendored CM5) 集成；加载失败自动降级增强 textarea。
+/* 编辑器：CodeMirror 6 为主（vendored IIFE），设置 editor_engine=cm5 可回退 CM5；
+ * 任一 vendor 加载失败自动降级增强 textarea。
  * 另提供光标状态、行跳转与 [[双链]] 行内补全（Obsidian 式轻提示）。
  * P1-19 起支持多实例：createEditor(container, onInput) 每容器一个独立实例；
  * 模块级同名导出为「主编辑区」兼容层，app.js 等现有调用零改动。 */
@@ -48,6 +49,364 @@ function loadVendor() {
   return vendorPromise;
 }
 
+/* ------------------------------------------------------------------ CM6 vendor */
+const CM6_VENDOR = '/static/vendor/codemirror6/kwey-codemirror6.min.js';
+
+let cm6Promise = null;
+/** 加载 CM6 单文件 bundle（全应用一次）；失败返回 false，由调用方回退 CM5/textarea。 */
+function loadCM6Vendor() {
+  if (!cm6Promise) {
+    cm6Promise = (async () => {
+      try {
+        if (!window.KweyCM6) await loadScript(CM6_VENDOR);
+        const ok = Boolean(window.KweyCM6 && window.KweyCM6.EditorView);
+        if (ok) window.KweyVendorOK = true;
+        return ok;
+      } catch {
+        return false;
+      }
+    })();
+  }
+  return cm6Promise;
+}
+
+/** 引擎选择：settings.editor_engine = cm5 时走旧 CM5（兼容回退），默认 cm6。 */
+function editorEnginePreference() {
+  try {
+    return state.settings && state.settings.editor_engine === 'cm5' ? 'cm5' : 'cm6';
+  } catch {
+    return 'cm6';
+  }
+}
+
+/** CM6 语法高亮样式：颜色全部走主题 CSS 变量，与皮肤/明暗联动。 */
+function buildCM6HighlightStyle(K) {
+  const t = K.tags;
+  const specs = [];
+  const add = (tag, style) => { if (tag) specs.push({ tag, ...style }); };
+  add(t.heading1, { color: 'var(--accent-fg)', fontWeight: '600' });
+  add(t.heading2, { color: 'var(--accent-fg)', fontWeight: '600' });
+  add([t.heading3, t.heading4, t.heading5, t.heading6], { color: 'var(--text)', fontWeight: '600' });
+  add(t.heading, { color: 'var(--text)', fontWeight: '600' });
+  add(t.strong, { fontWeight: '600' });
+  add(t.emphasis, { fontStyle: 'italic' });
+  add(t.strikethrough, { textDecoration: 'line-through', color: 'var(--text-dim)' });
+  add(t.link, { color: 'var(--accent-2)' });
+  add(t.url, { color: 'var(--accent-2)' });
+  add(t.quote, { color: 'var(--tag)' });
+  add(t.monospace, { color: 'var(--accent-fg)' });
+  add(t.list, { color: 'var(--text)' });
+  add(t.string, { color: 'var(--accent-2)' });
+  add(t.keyword, { color: 'var(--tag)' });
+  add(t.number, { color: 'var(--warning)' });
+  add(t.comment, { color: 'var(--text-dim)', fontStyle: 'italic' });
+  add(t.meta, { color: 'var(--text-dim)' });
+  add(t.processingInstruction, { color: 'var(--text-dim)' });
+  add(t.contentSeparator, { color: 'var(--border-strong)' });
+  return K.HighlightStyle.define(specs);
+}
+
+/**
+ * CodeMirror 6 实例：句柄 API 与 CM5 完全一致（getValue/setValue/focus/onCursor/
+ * scrollToLine/insertText/enableLinkHints/refresh/preserveCursor/getCursor.history/
+ * destroy/isCM），app.js / splitview.js 无需感知引擎差异。
+ */
+function createCM6Editor(container, ta, gutter, onInput) {
+  const K = window.KweyCM6;
+  const fallbackEl = ta.closest('.fallback-editor') || container;
+  let view = null;
+  let destroyed = false;
+  let suppressInput = false;
+  let hintsEnabled = false;
+  const cursorHandlers = [];
+
+  // [[ 双链 / #tag 补全提示（与 CM5 版交互一致）
+  let hintEl = null;
+  let hintItems = [];
+  let hintIndex = 0;
+  let hintStart = null;
+  let hintTimer = null;
+  let hintMode = 'link';
+  let hintAllPaths = [];
+  let tagNames = null;
+  let tagLoading = null;
+
+  function getValue() {
+    return view ? view.state.doc.toString() : (ta.value || '');
+  }
+
+  function getCursor() {
+    if (!view) return { line: 1, ch: 1 };
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    return { line: line.number, ch: head - line.from + 1 };
+  }
+
+  function getSelectionLength() {
+    if (!view) return 0;
+    const r = view.state.selection.main;
+    return r.to - r.from;
+  }
+
+  function emitInput() {
+    if (!suppressInput && !destroyed && onInput) onInput(getValue());
+  }
+
+  function notifyCursor() {
+    if (destroyed) return;
+    const cur = { ...getCursor(), selLen: getSelectionLength() };
+    for (const cb of cursorHandlers) {
+      try { cb(cur); } catch { /* 单个订阅异常不影响其它 */ }
+    }
+  }
+
+  /* ---------------- 补全提示 ---------------- */
+  function scheduleHints(run, wait) {
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(run, wait);
+  }
+
+  function clearHintDom() {
+    clearTimeout(hintTimer);
+    hintTimer = null;
+    if (hintEl) { hintEl.remove(); hintEl = null; }
+  }
+
+  function hideHint() {
+    clearHintDom();
+    hintItems = [];
+    hintStart = null;
+    hintMode = 'link';
+  }
+
+  function detectHintNow() {
+    if (!hintsEnabled || destroyed || !view) return;
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    const ch = head - line.from;
+    const before = line.text.slice(0, ch);
+    const link = /\[\[([^\]\n|]*)$/.exec(before);
+    if (link) {
+      hintMode = 'link';
+      hintStart = head - link[0].length;
+      const query = link[1];
+      scheduleHints(() => fetchHints(query), 140);
+      return;
+    }
+    const tag = /(?:^|[\s(（\[【])#([\w\u4e00-\u9fff-]*(?:\/[\w\u4e00-\u9fff-]*)*)$/u.exec(before);
+    if (tag && tag[1]) {
+      hintMode = 'tag';
+      hintStart = head - tag[1].length - 1;
+      const query = tag[1];
+      scheduleHints(() => fetchTagHints(query), 80);
+      return;
+    }
+    hideHint();
+  }
+
+  function showHint(items) {
+    clearHintDom();
+    if (!items.length || !view || destroyed) { hideHint(); return; }
+    hintItems = items;
+    hintIndex = 0;
+    const head = view.state.selection.main.head;
+    const coords = view.coordsAtPos(head);
+    if (!coords) { hideHint(); return; }
+    hintEl = document.createElement('div');
+    hintEl.className = 'link-hint';
+    hintEl.style.left = `${Math.min(coords.left + window.scrollX, window.innerWidth - 290)}px`;
+    hintEl.style.top = `${coords.bottom + 4 + window.scrollY}px`;
+    hintItems.forEach((item, i) => {
+      const row = document.createElement('div');
+      row.className = `link-hint__item${i === 0 ? ' link-hint__item--active' : ''}`;
+      row.dataset.i = String(i);
+      row.textContent = item.label || '';
+      if (item.meta) {
+        const meta = document.createElement('span');
+        meta.className = 'panel-list__meta';
+        meta.textContent = ` ${item.meta}`;
+        row.appendChild(meta);
+      }
+      row.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        hintIndex = i;
+        applyHint();
+      });
+      hintEl.appendChild(row);
+    });
+    document.body.appendChild(hintEl);
+  }
+
+  async function fetchHints(query) {
+    try {
+      const data = await api.get('/api/search', { q: query ? `file:${query}` : '', limit: 50 });
+      if (hintMode !== 'link') return;
+      const notes = (data.hits || []).filter((hit) => hit.kind !== 'attachment');
+      hintAllPaths = notes.map((hit) => hit.path).filter(Boolean);
+      const items = notes.slice(0, 8).map((hit) => {
+        const label = shortestDisambiguatingPath(hit.path, hintAllPaths);
+        return { label, meta: hit.path, insert: `[[${label}]]` };
+      });
+      showHint(items);
+    } catch { hideHint(); }
+  }
+
+  function flattenTags(nodes, out = []) {
+    for (const node of nodes || []) {
+      if (!node || !node.name) continue;
+      out.push(node.name);
+      flattenTags(node.children, out);
+    }
+    return out;
+  }
+
+  async function fetchTagHints(query) {
+    try {
+      if (!tagNames) {
+        if (!tagLoading) tagLoading = api.get('/api/graph/tags');
+        tagNames = flattenTags(await tagLoading);
+      }
+      if (hintMode !== 'tag') return;
+      const q = String(query || '').toLowerCase();
+      const items = tagNames
+        .filter((tag) => tag.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((tag) => ({ label: `#${tag}`, meta: '', insert: `#${tag} ` }));
+      showHint(items);
+    } catch {
+      tagLoading = null;
+      hideHint();
+    }
+  }
+
+  function moveHint(delta) {
+    if (!hintEl || !hintItems.length) return;
+    hintIndex = (hintIndex + delta + hintItems.length) % hintItems.length;
+    hintEl.querySelectorAll('.link-hint__item').forEach((el, i) => {
+      el.classList.toggle('link-hint__item--active', i === hintIndex);
+    });
+  }
+
+  function applyHint() {
+    if (!hintEl || !view || hintStart == null) { hideHint(); return; }
+    const hit = hintItems[hintIndex];
+    const head = view.state.selection.main.head;
+    if (!hit || head < hintStart) { hideHint(); return; }
+    const from = hintStart;
+    hideHint();
+    view.dispatch({ changes: { from, to: head, insert: hit.insert }, selection: { anchor: from + hit.insert.length } });
+    view.focus();
+  }
+
+  /* ---------------- 扩展装配 ---------------- */
+  const updateListener = K.EditorView.updateListener.of((update) => {
+    if (update.docChanged) {
+      emitInput();
+      if (hintsEnabled) detectHintNow();
+    }
+    if (update.selectionSet) {
+      notifyCursor();
+      if (hintsEnabled) detectHintNow();
+    }
+  });
+
+  const keyHandlers = K.EditorView.domEventHandlers({
+    keydown(event) {
+      if (!hintEl) return false;
+      if (event.key === 'ArrowDown') { event.preventDefault(); moveHint(1); return true; }
+      if (event.key === 'ArrowUp') { event.preventDefault(); moveHint(-1); return true; }
+      if (event.key === 'Enter') { event.preventDefault(); applyHint(); return true; }
+      if (event.key === 'Escape') { event.preventDefault(); hideHint(); return false; }
+      return false;
+    },
+  });
+
+  const extensions = [
+    K.lineNumbers(),
+    K.highlightActiveLine(),
+    K.highlightActiveLineGutter(),
+    K.history(),
+    K.drawSelection(),
+    K.dropCursor(),
+    K.bracketMatching(),
+    K.closeBrackets(),
+    K.indentOnInput(),
+    K.EditorView.lineWrapping,
+    K.markdown(),
+    K.syntaxHighlighting(buildCM6HighlightStyle(K)),
+    K.keymap.of([...K.closeBracketsKeymap, ...K.defaultKeymap, ...K.historyKeymap]),
+    updateListener,
+    keyHandlers,
+  ];
+
+  function createState(doc) {
+    return K.EditorState.create({ doc: doc || '', extensions });
+  }
+
+  view = new K.EditorView({ state: createState(ta.value || ''), parent: fallbackEl });
+  view.dom.classList.add('kwey-cm6');
+  ta.classList.add('hidden');
+  if (gutter) gutter.classList.add('hidden');
+
+  return {
+    getValue,
+    setValue(text, { keepHistory = false } = {}) {
+      suppressInput = true;
+      try {
+        hideHint();
+        if (keepHistory) {
+          view.dispatch({
+            changes: { from: 0, to: view.state.doc.length, insert: text || '' },
+          });
+        } else {
+          view.setState(createState(text || ''));
+        }
+      } finally {
+        suppressInput = false;
+      }
+      notifyCursor();
+    },
+    insertText(text) {
+      const insert = String(text == null ? '' : text);
+      view.dispatch(view.state.replaceSelection(insert));
+      view.focus();
+    },
+    focus() { view.focus(); },
+    preserveCursor() { view.requestMeasure(); view.focus(); },
+    getCursor,
+    onCursor(cb) {
+      cursorHandlers.push(cb);
+      if (view) cb({ ...getCursor(), selLen: getSelectionLength() });
+    },
+    scrollToLine(line) {
+      if (!view) return;
+      const doc = view.state.doc;
+      const n = Math.max(1, Math.min(Number(line) || 1, doc.lines));
+      const target = doc.line(n).from;
+      view.dispatch({
+        selection: { anchor: target },
+        effects: K.EditorView.scrollIntoView(target, { y: 'start' }),
+      });
+      view.focus();
+    },
+    enableLinkHints() {
+      hintsEnabled = true;
+      detectHintNow();
+    },
+    refresh() { if (view) view.requestMeasure(); },
+    isCM() { return true; },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      hideHint();
+      cursorHandlers.length = 0;
+      if (view) { view.destroy(); view = null; }
+      ta.classList.remove('hidden');
+      if (gutter) gutter.classList.remove('hidden');
+    },
+  };
+}
+
 /* ------------------------------------------------------------------ 实例工厂 */
 /**
  * 创建一个独立编辑器实例。container 内须含 textarea（可选 .editor-gutter /
@@ -60,6 +419,11 @@ export async function createEditor(container, onInput) {
   const ta = container.querySelector('textarea');
   const gutter = container.querySelector('.editor-gutter');
   if (!ta) throw new Error('createEditor: container 内缺少 textarea');
+
+  // 默认 CM6；设置 editor_engine=cm5 或 CM6 bundle 加载失败时回退 CM5（再失败降级 textarea）
+  if (editorEnginePreference() === 'cm6' && await loadCM6Vendor()) {
+    return createCM6Editor(container, ta, gutter, onInput);
+  }
 
   let cm = null;            // 本实例的 CodeMirror（可用时）
   let suppressInput = false;

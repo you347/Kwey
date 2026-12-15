@@ -32,6 +32,15 @@ export const GROUPS = [
           { type: 'custom', full: true, mount: 'appearance-theme', className: 'appearance-theme' },
           { type: 'custom', full: true, mount: 'appearance-skin', className: 'appearance-skin' },
           {
+            type: 'select', id: 'settings-editor-engine', label: '编辑器内核',
+            setting: 'editor_engine', fallback: 'cm6', action: 'editor.engine.change',
+            options: [
+              ['cm6', 'CodeMirror 6（推荐）'],
+              ['cm5', 'CodeMirror 5（兼容回退）'],
+            ],
+            hint: { id: 'editor-engine-hint', text: '切换后重新加载页面生效；CM6 异常时可回退 CM5' },
+          },
+          {
             type: 'slider', id: 'settings-autosave', label: '自动保存延迟',
             setting: 'autosave_delay_ms', fallback: 800, action: 'autosave.change',
             min: 300, max: 2400, step: 100, unit: 'ms', valueId: 'settings-autosave-value',

@@ -9,6 +9,7 @@ import { $, toast, copyText, confirmDialog } from './utils.js';
 import { askConfirm } from './dialog.js';
 import { openSettings } from './settings/index.js';
 import { attachAiChip, syncAiChips } from './ai-chip.js';
+import { parentDir, baseName, resolveChatContext, effectiveChatContext, nextChatContext } from './chat-context.js';
 
 let initialized = false;
 let history = [];
@@ -258,27 +259,6 @@ let ctx = { path: null, kind: 'note', scope: 'note', muted: false };
 let lastSentContext = null;   // 上一条消息携带的上下文，用于在切换处插一条提示行
 let activeContext = null;     // 本轮对话的上下文（危险操作 resume 时原样带回）
 
-function parentDir(path) {
-  const rel = String(path || '').replace(/\\/g, '/').replace(/\/+$/, '');
-  const i = rel.lastIndexOf('/');
-  return i === -1 ? '' : rel.slice(0, i);
-}
-
-function baseName(path) {
-  const rel = String(path || '').replace(/\\/g, '/').replace(/\/+$/, '');
-  return rel.slice(rel.lastIndexOf('/') + 1) || rel;
-}
-
-/** 按 scope 解析出真正要告诉模型的对象（根目录笔记没有「文件夹」范围）。 */
-function resolveContext() {
-  if (!ctx.path) return null;
-  if (ctx.kind === 'dir') return { path: ctx.path, kind: 'dir' };
-  if (ctx.scope === 'dir' && parentDir(ctx.path)) {
-    return { path: parentDir(ctx.path), kind: 'dir' };
-  }
-  return { path: ctx.path, kind: 'note' };
-}
-
 function focusedPath() {
   const split = state.split;
   if (split && split.open && split.focused === 'secondary') {
@@ -287,19 +267,19 @@ function focusedPath() {
   return state.activePath || null;
 }
 
+function resolveContext() {
+  return resolveChatContext(ctx);
+}
+
 function effectiveContext() {
-  if (ctx.muted) return null;
-  return resolveContext();
+  return effectiveChatContext(ctx);
 }
 
 /** 设置当前对象；跨目录时回到「本篇」，同目录内切换保留「文件夹」范围。 */
 function setContext(path, kind = 'note') {
-  if (!path) return;
-  const prevDir = ctx.path ? parentDir(ctx.path) : null;
-  let scope = 'note';
-  if (kind === 'dir') scope = 'dir';
-  else if (ctx.scope === 'dir' && prevDir && prevDir === parentDir(path)) scope = 'dir';
-  ctx = { path, kind, scope, muted: false };
+  const next = nextChatContext(ctx, path, kind);
+  if (!next) return;
+  ctx = next;
   renderContext();
 }
 

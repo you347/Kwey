@@ -14,6 +14,7 @@ import { registerCommand } from './palette.js';
 import { askConfirm } from './dialog.js';
 import { showContextMenu } from './contextmenu.js';
 import { attachAiChip, syncAiChips } from './ai-chip.js';
+import { visibleColumns, groupRows, typeLabel, formatValue } from './bases-logic.js';
 
 export const COMMAND_ID = 'views.open';
 const LAST_SLUG = 'kwey.views.last';
@@ -302,13 +303,6 @@ function renderGroupOptions() {
 }
 
 /* ------------------------------------------------------------------ 字段显示 / 列菜单 */
-/** 当前可见列（hide 只影响本会话显示，不改视图定义）。 */
-function visibleColumns(cols) {
-  const list = cols.filter((col) => !bs.hidden.has(col.key));
-  // 至少保留一列，避免整张表变空
-  return list.length ? list : cols.slice(0, 1);
-}
-
 function showFieldsMenu(anchor) {
   if (!bs.result) return;
   const cols = bs.result.columns || [];
@@ -452,7 +446,7 @@ function renderLoading() {
 }
 
 function renderTable(result) {
-  const cols = visibleColumns(result.columns || []);
+  const cols = visibleColumns(result.columns || [], bs.hidden);
   const sortMap = new Map((bs.def.sort || []).map((s) => [s.key, s.dir]));
   const head = cols.map((col) => {
     const dir = sortMap.get(col.key);
@@ -506,40 +500,6 @@ function renderTable(result) {
   });
 }
 
-function groupRows(result) {
-  if (!result.group_by || !result.groups || !result.groups.length) {
-    return [{ label: null, rows: result.rows }];
-  }
-  const buckets = new Map();
-  for (const row of result.rows) {
-    const raw = row.values[result.group_by];
-    const label = raw === null || raw === undefined || raw === '' || (Array.isArray(raw) && !raw.length)
-      ? '（空）'
-      : Array.isArray(raw) ? raw.join(', ') : String(raw);
-    if (!buckets.has(label)) buckets.set(label, []);
-    buckets.get(label).push(row);
-  }
-  const order = new Map((result.groups || []).map((g, index) => [g.label, index]));
-  return [...buckets.entries()]
-    .sort((a, b) => (order.get(a[0]) ?? 99) - (order.get(b[0]) ?? 99))
-    .map(([label, rows]) => ({ label, rows }));
-}
-
-function typeLabel(type) {
-  return { number: '#', date: '📅', checkbox: '☑', list: '⋯', text: 'Aa' }[type] || '';
-}
-
-function formatValue(value, type) {
-  if (value === null || value === undefined || value === '') return '';
-  if (Array.isArray(value)) return value.join(', ');
-  if (type === 'date' && typeof value === 'string') return value.slice(0, 16).replace('T', ' ');
-  if (type === 'number' && typeof value === 'number') {
-    return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
-  }
-  if (typeof value === 'boolean') return value ? '是' : '否';
-  return String(value);
-}
-
 function cellHtml(row, col) {
   const value = row.values[col.key];
   const empty = value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length);
@@ -557,7 +517,7 @@ function cellHtml(row, col) {
 }
 
 function renderCards(result) {
-  const cols = visibleColumns((result.columns || []).filter((c) => c.key !== 'title'));
+  const cols = visibleColumns((result.columns || []).filter((c) => c.key !== 'title'), bs.hidden);
   const html = result.rows.map((row) => {
     const props = cols.slice(0, 5).map((col) => {
       const text = formatValue(row.values[col.key], col.type);
@@ -583,7 +543,7 @@ function renderCards(result) {
 }
 
 function renderListMode(result) {
-  const cols = visibleColumns((result.columns || []).filter((c) => c.key !== 'title')).slice(0, 3);
+  const cols = visibleColumns((result.columns || []).filter((c) => c.key !== 'title'), bs.hidden).slice(0, 3);
   const html = result.rows.map((row) => {
     const meta = cols.map((col) => formatValue(row.values[col.key], col.type)).filter(Boolean).join(' · ');
     return `<div class="bases-list__row" data-path="${escapeHtml(row.path)}">

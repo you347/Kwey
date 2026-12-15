@@ -111,6 +111,8 @@ def test_every_api_get_route_is_guarded_or_whitelisted():
         "/api/extensions",
         "/api/memory",
         "/api/inbox",
+        "/api/backup",
+        "/api/usage/summary",
     ],
 )
 def test_no_token_is_401_for_protected_reads(strict_client, path):

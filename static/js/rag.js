@@ -8,6 +8,7 @@
 import { authHeaders, renewToken, reportError } from './api.js';
 import { emit } from './state.js';
 import { $, escapeHtml, toast } from './utils.js';
+import { trackUsage } from './usage.js';
 import { registerCommand } from './palette.js';
 import { showBusy } from './organize.js';
 import { attachAiChip } from './ai-chip.js';
@@ -152,6 +153,7 @@ function turnHtml(h, idx) {
 function bindCitations(box) {
   box.querySelectorAll('.rag-cite').forEach((btn) => {
     btn.addEventListener('click', () => {
+      trackUsage('rag_citation');
       emit('open-note', btn.dataset.path);
       closeRag();
     });
@@ -262,6 +264,7 @@ async function ask() {
   const question = (input?.value || '').trim();
   if (!question) { toast('请输入问题', 'error'); return; }
 
+  trackUsage('rag_ask');
   setAsking(true);
   if (input) input.value = '';
   const idx = history.length;

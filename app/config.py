@@ -20,6 +20,7 @@ class AppSettings:
         "skin": "ink",                 # ink | slate | aurora（视觉皮肤，与 theme 正交）
         "attachment_dir": "attachments",  # 附件目录（vault 相对，P0-12）
         "editor_mode": "split",        # source | preview | split（P0-2）
+        "editor_engine": "cm6",        # cm6（默认）| cm5（兼容回退；切换后刷新生效）
         "watch_debounce_ms": 300,      # watchfiles 防抖（风险点①）
         "watch_step_ms": 400,
         "autosave_delay_ms": 800,      # 前端防抖自动保存

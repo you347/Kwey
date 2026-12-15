@@ -1,4 +1,4 @@
-/* 首次启动向导：选择知识库 → 开启快照 → 模型接入（后两步都可以跳过）。
+/* 首次启动向导：选择知识库 → 使用方式（决定扩展预设）→ 开启快照 → 模型接入（后几步都可以跳过）。
  *
  * 向导复用「选择知识库」层（splash.js 的 #picker）：第 1 步就是原有的路径输入、最近列表和文件夹选择，
  * 元素 id 保持不变。知识库打开后这一层先不收起，在同一张卡片里切换到第 2、3 步，结束时才收起。
@@ -10,11 +10,20 @@ import { state, on } from './state.js';
 import { $ } from './utils.js';
 import { hidePicker, showPicker, setPickerTakeOver } from './splash.js';
 import { enableSnapshots, markSnapshotPrompted } from './snapshotprompt.js';
+import { markVaultOpen } from './extensions.js';
 
 const STEPS = [
   { id: 'vault', name: '选择知识库' },
+  { id: 'purpose', name: '使用方式' },
   { id: 'snapshot', name: '开启快照' },
   { id: 'model', name: '模型接入' },
+];
+
+//: 与后端 app/extensions.py 的 PRESET_ENABLED 对应；核心编辑/双链/检索始终启用。
+const PURPOSES = [
+  { preset: 'writer', label: '写作与笔记', desc: '专注写作、双链与知识体检' },
+  { preset: 'researcher', label: '研究与阅读', desc: '知识编译、RAG 问答、记忆与体检' },
+  { preset: 'agent', label: 'Agent 自动化', desc: '值班审批、自动推送、插件与 AI 主题' },
 ];
 
 let deps = { ensureSettings: null, openModelSettings: null };
@@ -24,6 +33,8 @@ let paneEls = {};
 let snapshotMain = null;
 let snapshotSkip = null;
 let snapshotStatus = null;
+let purposeStatus = null;
+let purposeButtons = [];
 let takingOver = false; // 本次打开知识库由向导发起：选择层先不收起
 let openSeq = 0;        // 进入第 2 步的批次号：重复的打开事件只处理最新一次
 
@@ -77,6 +88,28 @@ function build(form) {
   if (vaultTitle) vaultTitle.id = 'wizard-title-vault';
   form.appendChild(vaultPane);
   paneEls.vault = vaultPane;
+
+  const purpose = buildPane('purpose', '你主要用 Kwey 做什么？',
+    '据此开启对应的扩展组；核心编辑、双链与检索始终可用。之后可在「设置 → 扩展与精简模式」随时调整或一键全开。');
+  const purposeList = el('div', 'wizard__purposes');
+  for (const item of PURPOSES) {
+    const btn = el('button', 'login__pick wizard__purpose', `${item.label} · ${item.desc}`);
+    btn.type = 'button';
+    btn.dataset.wizardPurpose = item.preset;
+    btn.id = `wizard-purpose-${item.preset}`;
+    btn.addEventListener('click', () => { choosePurpose(item.preset).catch(reportError); });
+    purposeList.appendChild(btn);
+    purposeButtons.push(btn);
+  }
+  purposeStatus = el('p', 'login__status wizard__status');
+  purposeStatus.id = 'wizard-purpose-status';
+  purposeStatus.setAttribute('role', 'status');
+  purpose.appendChild(purposeList);
+  purpose.appendChild(purposeStatus);
+  const keepDefault = buildButton(purpose, 'wizard-purpose-skip', { primary: false, text: '保持精简默认（核心 + 视图/画布）' });
+  keepDefault.addEventListener('click', () => { enterSnapshotStep().catch(reportError); });
+  form.appendChild(purpose);
+  paneEls.purpose = purpose;
 
   const snapshot = buildPane('snapshot', '开启快照',
     '每次保存笔记时自动留存一个版本，误删、覆盖或改坏的内容都可以回滚。');
@@ -132,8 +165,33 @@ function finish() {
   hidePicker();
 }
 
-/** 知识库打开后进入第 2 步：已经开启快照的知识库不再询问，直接到第 3 步。 */
+/** 应用用途预设后继续（失败不阻断：只是扩展开关，仍可在设置页调整）。 */
+async function choosePurpose(preset) {
+  purposeButtons.forEach((btn) => { btn.disabled = true; });
+  if (purposeStatus) purposeStatus.textContent = '正在应用扩展组…';
+  try {
+    await api.post('/api/extensions/preset', { preset });
+    // 同步前端扩展清单/开关，否则命令面板仍按旧状态隐藏刚开启的扩展命令
+    await Promise.resolve(markVaultOpen()).catch(() => {});
+    if (purposeStatus) purposeStatus.textContent = '已按你的选择开启扩展组';
+  } catch (err) {
+    if (purposeStatus) {
+      purposeStatus.textContent = `应用预设失败（可在设置页调整）：${err && err.message ? err.message : '未知错误'}`;
+    }
+  }
+  await enterSnapshotStep();
+}
+
+/** 知识库打开后先问使用方式；老库/不想改可跳过，保持当前扩展开关。 */
 async function afterVaultOpened() {
+  purposeButtons.forEach((btn) => { btn.disabled = false; });
+  if (purposeStatus) purposeStatus.textContent = '';
+  showStep('purpose');
+  focusSoon(purposeButtons[0] || paneEls.purpose.querySelector('button'));
+}
+
+/** 向导弹窗里的快照步骤：已经开启快照的知识库不再询问，直接到模型步骤。 */
+async function enterSnapshotStep() {
   const seq = ++openSeq;
   showStep('snapshot');
   snapshotStatus.textContent = '';

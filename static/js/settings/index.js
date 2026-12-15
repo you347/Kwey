@@ -153,6 +153,13 @@ async function copyMcpCommand() {
 const HANDLERS = {
   'settings.close': () => closeSettings(),
 
+  'editor.engine.change': async (value) => {
+    const engine = value === 'cm5' ? 'cm5' : 'cm6';
+    const saved = await saveSettings({ editor_engine: engine });
+    if (saved) {
+      toast(`编辑器内核已切换为 ${engine === 'cm5' ? 'CodeMirror 5' : 'CodeMirror 6'}，重新加载页面后生效`, 'info');
+    }
+  },
   'theme.change': async (value) => {
     const saved = await saveSettings({ theme: value });
     if (saved) emit('theme-changed', value);

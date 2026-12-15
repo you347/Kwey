@@ -1,0 +1,108 @@
+{
+  "meta": {
+    "label": "win64-batchB-50k",
+    "generated_at": "2026-12-15T21:59:55+0800",
+    "platform": "Windows-11-10.0.26100-SP0",
+    "python": "3.14.7",
+    "cpu": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "app_version": "0.5.5",
+    "git_commit": "90157fe",
+    "scales": [
+      50000
+    ]
+  },
+  "results": [
+    {
+      "scale": 50000,
+      "seed": 42,
+      "repeats": 5,
+      "generate_s": 52.236,
+      "vault_bytes": 46973367,
+      "index_build_ms": 83551.9,
+      "note_count": 50000,
+      "index_build_ms_per_note": 1.671,
+      "index_db_mb": 192.62,
+      "vault_mb": 237.42,
+      "cold_open_reported_notes": 50000,
+      "incremental": {
+        "p50_ms": 27.3,
+        "min_ms": 25.29,
+        "max_ms": 29.06
+      },
+      "search": {
+        "p50_ms": 135.19,
+        "p95_ms": 331.33,
+        "max_ms": 332.71,
+        "by_query": [
+          {
+            "q": "项目评审",
+            "mode": "fts",
+            "p50_ms": 162.99,
+            "p95_ms": 187.76,
+            "server_p50_ms": 161.74,
+            "hits": 50,
+            "total": 12500
+          },
+          {
+            "q": "知识管理 用户研究",
+            "mode": "fts",
+            "p50_ms": 102.67,
+            "p95_ms": 104.34,
+            "server_p50_ms": 100.95,
+            "hits": 50,
+            "total": 6250
+          },
+          {
+            "q": "path:notes/g09 知识管理",
+            "mode": "fts",
+            "p50_ms": 138.36,
+            "p95_ms": 183.45,
+            "server_p50_ms": 136.79,
+            "hits": 50,
+            "total": 1250
+          },
+          {
+            "q": "tag:主题/分类3",
+            "mode": "fts",
+            "p50_ms": 23.92,
+            "p95_ms": 25.41,
+            "server_p50_ms": 22.63,
+            "hits": 50,
+            "total": 6250
+          },
+          {
+            "q": "file:笔记049999",
+            "mode": "fts",
+            "p50_ms": 64.82,
+            "p95_ms": 75.93,
+            "server_p50_ms": 63.63,
+            "hits": 1,
+            "total": 1
+          },
+          {
+            "q": "roadmap",
+            "mode": "fts",
+            "p50_ms": 331.33,
+            "p95_ms": 332.71,
+            "server_p50_ms": 330.15,
+            "hits": 50,
+            "total": 50000
+          },
+          {
+            "q": "项目评审",
+            "mode": "hybrid",
+            "p50_ms": 150.65,
+            "p95_ms": 158.93,
+            "server_p50_ms": 148.97,
+            "hits": 50,
+            "total": 12500
+          }
+        ]
+      },
+      "rss_mb": 174.1,
+      "peak_rss_mb": 263.9,
+      "reopen_existing_ms": 4417.2,
+      "reopen_note_count": 50000
+    }
+  ]
+}

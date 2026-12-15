@@ -5,6 +5,7 @@ import { emit, state } from './state.js';
 import { aiChip } from './ai-chip.js';
 import { getSearchPref, isVectorAvailable, refreshVectorStatus, setSearchPref, vectorBackend } from './searchmode.js';
 import { openSettings } from './settings/index.js';
+import { trackUsage } from './usage.js';
 import { $, showOverlay, hideOverlay } from './utils.js';
 
 let overlayEl = null;
@@ -15,6 +16,8 @@ let searchSeq = 0;
 let modeButtons = { auto: null, fts: null };
 let setupBtn = null;
 let apiChip = null;
+let searchTrackTimer = null;
+let pendingSearchMeta = null;
 
 export function initSearch() {
   overlayEl = $('#overlay-search');
@@ -125,6 +128,26 @@ export function closeSearch() {
   hideOverlay(overlayEl);
 }
 
+/* 使用指标：结果停稳约 0.9s 记为一次搜索（避免把输入中的每个前缀都算一次）；
+ * 点开结果时立刻落一次 search 再记 search_open，供「搜索后 30s 内打开率」配对。 */
+function queueSearchTrack(meta) {
+  if (searchTrackTimer) clearTimeout(searchTrackTimer);
+  pendingSearchMeta = meta;
+  searchTrackTimer = setTimeout(() => {
+    searchTrackTimer = null;
+    flushSearchTrack(false);
+  }, 900);
+}
+
+function flushSearchTrack(open) {
+  if (searchTrackTimer) { clearTimeout(searchTrackTimer); searchTrackTimer = null; }
+  if (pendingSearchMeta) {
+    trackUsage('search', pendingSearchMeta);
+    pendingSearchMeta = null;
+  }
+  if (open) trackUsage('search_open');
+}
+
 function items() { return [...resultsEl.querySelectorAll('.result-item')]; }
 
 function moveSelection(delta) {
@@ -142,6 +165,7 @@ function moveSelection(delta) {
 function pickSelection() {
   const el = resultsEl.querySelector('.result-item--active') || resultsEl.querySelector('.result-item');
   if (el && el.dataset.path) {
+    flushSearchTrack(true);
     emit(el.dataset.kind === 'attachment' ? 'open-file' : 'open-note', el.dataset.path);
     closeSearch();
   }
@@ -157,6 +181,7 @@ async function runSearch(q) {
   try {
     const data = await api.get('/api/search', { q, limit: 50 });
     if (seq !== searchSeq) return;   // 丢弃过期响应（快速输入时避免结果倒序）
+    queueSearchTrack({ mode: data.mode === 'hybrid' ? 'hybrid' : 'fts', hits: data.hits.length, total: data.total || 0 });
     resultsEl.innerHTML = '';
     if (!data.hits.length) {
       resultsEl.innerHTML = `<div class="panel-empty panel-empty--center">无结果<br/><span>${data.total} 条 · ${data.elapsed_ms}ms</span></div>`;
@@ -187,6 +212,7 @@ async function runSearch(q) {
         <span class="result-item__path">${escapeText(hit.path)}</span>
         ${hit.snippet ? `<span class="result-item__snippet">${hit.snippet}</span>` : ''}`;
       el.addEventListener('click', () => {
+        flushSearchTrack(true);
         emit(isAttachment ? 'open-file' : 'open-note', hit.path);
         closeSearch();
       });

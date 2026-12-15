@@ -13,8 +13,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from app.api import deps
 from app.api.guard import require_token
@@ -26,6 +26,11 @@ router = APIRouter(prefix="/api/extensions", tags=["extensions"])
 class UpdateBody(BaseModel):
     core_only: Optional[bool] = None
     disabled: Optional[List[str]] = None
+    preset: Optional[str] = None
+
+
+class PresetBody(BaseModel):
+    preset: str = Field(min_length=1, max_length=40)
 
 
 def _store() -> ExtensionStore:
@@ -47,4 +52,17 @@ async def get_extensions(request: Request):
 async def put_extensions(request: Request, body: UpdateBody):
     require_token(request, "write")
     patch = body.model_dump(exclude_none=True)
-    return _ok(_store().save(patch))
+    try:
+        return _ok(_store().save(patch))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/preset")
+async def apply_extensions_preset(request: Request, body: PresetBody):
+    """切换扩展开关预设：新库首启向导与设置页「一键全开 / 精简默认」共用。"""
+    require_token(request, "write")
+    try:
+        return _ok(_store().apply_preset(body.preset))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

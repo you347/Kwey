@@ -265,6 +265,15 @@ class TestSettings:
         assert data["vector"]["model"] == "bge-small-zh-v1.5"
         assert data["theme"] == "dark"
 
+    def test_editor_engine_roundtrip_and_validation(self, client):
+        # 默认 cm6（编辑器内核）；可切 cm5 回退，非法值 400
+        assert _body(client.get("/api/settings"))["data"]["editor_engine"] == "cm6"
+        assert _body(client.put("/api/settings", json={"editor_engine": "cm5"}))["data"]["editor_engine"] == "cm5"
+        assert _body(client.get("/api/settings"))["data"]["editor_engine"] == "cm5"
+        bad = client.put("/api/settings", json={"editor_engine": "cm9"})
+        assert bad.status_code == 400
+        assert _body(client.put("/api/settings", json={"editor_engine": "cm6"}))["data"]["editor_engine"] == "cm6"
+
     def test_agent_defaults_removed_but_old_clients_accepted(self, client):
         # agent.enabled / agent.provider 没有读取方，不再是默认设置；
         # 旧客户端在 PUT /api/settings 里带上它们时照常保存并回显，不报错

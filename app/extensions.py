@@ -101,6 +101,40 @@ EXTENSION_IDS = frozenset(
     item["id"] for item in CATALOG if item["tier"] == "extension"
 )
 
+#: 预设：新库 / 向导 / 设置页共用同一份分组定义（唯一真源，前端不复制 disabled 列表）。
+#: 老库（已存在 .kwey 目录）不自动写入；没有 extensions.json 时仍按「全部启用」兼容。
+PRESET_META = [
+    {"id": "focused", "label": "精简默认", "description": "核心编辑、双链、检索与视图/画布；收起其余扩展入口"},
+    {"id": "writer", "label": "写作与笔记", "description": "在精简默认上再开启知识体检 / 周期笔记 / 复习"},
+    {"id": "researcher", "label": "研究与阅读", "description": "开启知识编译 / RAG / 记忆与知识体检"},
+    {"id": "agent", "label": "Agent 自动化", "description": "开启值班、自动推送、插件与 AI 主题"},
+    {"id": "full", "label": "全部开启", "description": "不改默认，保留所有扩展组入口"},
+]
+DEFAULT_PRESET = "focused"
+
+#: 每个预设保留的扩展组（核心层始终启用，不写在这里）。
+PRESET_ENABLED = {
+    "focused": ("views",),
+    "writer": ("views", "health"),
+    "researcher": ("views", "health", "ai"),
+    "agent": ("views", "ai", "duty", "autopush", "plugins", "ai-theme"),
+    "full": tuple(item["id"] for item in CATALOG if item["tier"] == "extension"),
+}
+
+
+def preset_state(name: str) -> Dict[str, Any]:
+    """按预设名构造开关状态（未知预设抛 ValueError）。"""
+    if name not in PRESET_ENABLED:
+        raise ValueError(f"未知预设: {name}")
+    enabled = set(PRESET_ENABLED[name])
+    return {
+        "core_only": False,
+        "disabled": [
+            item["id"] for item in CATALOG
+            if item["tier"] == "extension" and item["id"] not in enabled
+        ],
+    }
+
 
 class ExtensionStore:
     """读写 vault 级扩展开关；文件缺失 / 损坏一律回退默认（全部启用）。"""
@@ -130,6 +164,13 @@ class ExtensionStore:
             pass
         return data
 
+    def _write(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self.path)
+        return data
+
     def save(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self.state()
@@ -137,14 +178,23 @@ class ExtensionStore:
                 data["core_only"] = patch["core_only"]
             if isinstance(patch.get("disabled"), list):
                 data["disabled"] = self._clean_disabled(patch["disabled"])
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, self.path)
-            return data
+            if isinstance(patch.get("preset"), str):
+                data = preset_state(patch["preset"])
+            return self._write(data)
+
+    def apply_preset(self, name: str) -> Dict[str, Any]:
+        """把开关切到指定预设并落盘（未知预设抛 ValueError）。"""
+        state = preset_state(str(name or ""))
+        with self._lock:
+            return self._write(state)
 
     def catalog(self) -> Dict[str, Any]:
-        return {"catalog": CATALOG, **self.state()}
+        return {
+            "catalog": CATALOG,
+            "presets": PRESET_META,
+            "default_preset": DEFAULT_PRESET,
+            **self.state(),
+        }
 
     def is_enabled(self, ext_id: str, core_only: Optional[bool] = None) -> bool:
         """核心层永远启用；扩展层受精简模式与单独开关约束。"""

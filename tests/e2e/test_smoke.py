@@ -102,7 +102,7 @@ def test_ctrl_p_palette_and_core_only(page):
     assert "搜索笔记" in narrowed
     assert "问我库" not in narrowed, "精简模式应收起扩展命令"
 
-    # 复原，避免污染同 session 的后续用例
+    # 复原到全部开启，并验证一键预设：精简默认（仅核心+视图）收起扩展命令
     page.keyboard.press("Escape")
     page.locator("#btn-settings").click()
     page.locator("#ext-core-only").uncheck()
@@ -110,6 +110,33 @@ def test_ctrl_p_palette_and_core_only(page):
         "() => { const el = document.getElementById('ext-core-only'); return !!el && !el.checked; }",
         timeout=8000,
     )
+    page.locator('#extensions-section [data-ext-preset="focused"]').click()
+    page.wait_for_function(
+        "() => (document.getElementById('extensions-section')?.innerText || '').includes('1/8')",
+        timeout=8000,
+    )
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(250)
+    page.keyboard.press("Control+p")
+    page.locator("#palette-input").wait_for(state="visible", timeout=5000)
+    focused_text = page.locator("#palette-results").inner_text()
+    assert "搜索笔记" in focused_text and "新建笔记" in focused_text
+    assert "问我库" not in focused_text, "精简默认应只保留核心与视图入口"
+
+    # 一键全开恢复扩展命令，避免污染同 session 后续用例
+    page.keyboard.press("Escape")
+    page.locator("#btn-settings").click()
+    page.locator('#extensions-section [data-ext-preset="full"]').click()
+    page.wait_for_function(
+        "() => (document.getElementById('extensions-section')?.innerText || '').includes('全部 8 组扩展入口')",
+        timeout=8000,
+    )
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(250)
+    page.keyboard.press("Control+p")
+    page.locator("#palette-input").wait_for(state="visible", timeout=5000)
+    assert "问我库" in page.locator("#palette-results").inner_text()
+    page.keyboard.press("Escape")
 
 
 # 6. Ctrl+Shift+F 全文检索（QA §5-8 的检索部分）

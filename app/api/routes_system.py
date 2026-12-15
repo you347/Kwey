@@ -22,6 +22,7 @@ router = APIRouter(prefix="/api", tags=["system"])
 THEMES = {"light", "dark"}
 SKINS = {"ink", "slate", "aurora"}
 EDITOR_MODES = {"source", "preview", "split"}
+EDITOR_ENGINES = {"cm6", "cm5"}
 
 
 @router.get("/health")
@@ -137,6 +138,8 @@ async def put_settings(req: SettingsUpdateRequest):
         raise HTTPException(status_code=400, detail="skin 仅支持 ink/slate/aurora")
     if "editor_mode" in updates and updates["editor_mode"] not in EDITOR_MODES:
         raise HTTPException(status_code=400, detail="editor_mode 仅支持 source/preview/split")
+    if "editor_engine" in updates and updates["editor_engine"] not in EDITOR_ENGINES:
+        raise HTTPException(status_code=400, detail="editor_engine 仅支持 cm6/cm5")
     if "attachment_dir" in updates:
         updates["attachment_dir"] = normalize_rel(str(updates["attachment_dir"])) or "attachments"
     data = config.set(updates)

@@ -267,3 +267,16 @@ export function computeBounds(list, pad) {
 }
 
 /** 布局体检：最小圆心距、最小边缘间隙（负数即重叠）、重叠对数、平均最近邻距离。 */
+
+/** 顶层目录名；无目录分隔符时落到根目录标记。 */
+export function graphTopFolder(path, rootFolder = '__root__') {
+  const p = String(path || '').replace(/\\/g, '/');
+  const idx = p.indexOf('/');
+  return idx === -1 ? rootFolder : p.slice(0, idx);
+}
+
+/** 截断过长文本并加省略号。 */
+export function truncate(text, max) {
+  const s = String(text == null ? '' : text);
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}

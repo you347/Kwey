@@ -139,6 +139,7 @@ class SettingsUpdateRequest(BaseModel):
     skin: Optional[str] = None
     attachment_dir: Optional[str] = None
     editor_mode: Optional[str] = None
+    editor_engine: Optional[str] = None  # cm6（默认）| cm5（兼容回退）
     autosave_delay_ms: Optional[int] = None
     # ---- M2 Agent Link / A2 向量检索配置 ----
     agent: Optional[Dict[str, Any]] = None

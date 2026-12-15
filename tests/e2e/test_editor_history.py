@@ -18,11 +18,15 @@ def _open_in_source(page, name: str) -> None:
     page.locator(f'#filetree .tree-row[data-path="{name}"]').first.click()
     page.wait_for_timeout(350)
     page.locator('#mode-switch [data-mode="source"]').click()
-    page.wait_for_selector(".CodeMirror", state="visible", timeout=8000)
-    page.locator(".CodeMirror-code").click()
+    page.wait_for_selector(".CodeMirror, .cm-editor", state="visible", timeout=8000)
+    page.locator(".CodeMirror-code, .cm-content").first.click()
 
 
 def _editor_text(page) -> str:
+    # 兼容 CM6（默认 .cm-content）与设置回退的 CM5（.CodeMirror-code）
+    body = page.locator(".cm-content")
+    if body.count() > 0 and body.first.is_visible():
+        return body.first.inner_text()
     return page.locator(".CodeMirror-code").inner_text()
 
 

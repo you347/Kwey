@@ -11,6 +11,7 @@ import { emit } from './state.js';
 import { registerSection } from './settings/registry.js';
 
 let catalog = [];
+let presets = [];
 let coreOnly = false;
 let disabled = new Set();
 let commandMap = new Map();
@@ -46,7 +47,7 @@ export function isCommandVisible(commandId) {
 }
 
 export function getState() {
-  return { catalog, coreOnly, disabled: [...disabled], ready };
+  return { catalog, presets, coreOnly, disabled: [...disabled], ready };
 }
 
 /** 清单接口要求知识库已打开（否则 400）并带访问令牌（否则 401）：条件不具备时不发请求。 */
@@ -66,6 +67,7 @@ export async function refreshExtensions() {
     try {
       const data = await api.get('/api/extensions');
       catalog = Array.isArray(data.catalog) ? data.catalog : [];
+      presets = Array.isArray(data.presets) ? data.presets : [];
       coreOnly = Boolean(data.core_only);
       disabled = new Set(Array.isArray(data.disabled) ? data.disabled : []);
       ready = true;
@@ -82,6 +84,13 @@ export async function refreshExtensions() {
 export async function setCoreOnly(value) {
   if (!canFetch()) return getState();
   await api.put('/api/extensions', { core_only: Boolean(value) });
+  return refreshExtensions();
+}
+
+/** 应用一键预设（focused / writer / researcher / agent / full）。 */
+export async function applyPreset(name) {
+  if (!canFetch()) return getState();
+  await api.post('/api/extensions/preset', { preset: name });
   return refreshExtensions();
 }
 
@@ -129,6 +138,35 @@ function renderCard(el) {
   panel.appendChild(hint);
   panel.appendChild(checkRow('精简模式：命令面板只显示核心命令', coreOnly, setCoreOnly, '', 'ext-core-only'));
 
+  if (presets.length) {
+    const quick = document.createElement('div');
+    quick.className = 'ext-presets';
+    const label = document.createElement('span');
+    label.className = 'ext-presets__label';
+    label.textContent = '一键预设';
+    quick.appendChild(label);
+    presets.forEach((preset) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn--mini';
+      btn.dataset.extPreset = preset.id;
+      btn.textContent = preset.label || preset.id;
+      btn.title = preset.description || '';
+      btn.disabled = !ready;
+      btn.addEventListener('click', () => {
+        Promise.resolve(applyPreset(preset.id)).then(() => {
+          // 卡片重渲染会替换按钮：焦点放回同一个预设按钮，键盘 Esc 仍能关闭设置页
+          const fresh = mountEl && mountEl.querySelector(`[data-ext-preset="${preset.id}"]`);
+          if (fresh && typeof fresh.focus === 'function') fresh.focus({ preventScroll: true });
+        }).catch((err) => {
+          console.error('[kwey] 应用扩展预设失败', err);
+        });
+      });
+      quick.appendChild(btn);
+    });
+    panel.appendChild(quick);
+  }
+
   const list = document.createElement('div');
   list.className = 'ext-list';
   for (const ext of catalog) {
@@ -140,9 +178,12 @@ function renderCard(el) {
   const status = document.createElement('p');
   status.className = 'ext-status';
   const count = catalog.filter((c) => c.tier === 'extension').length;
+  const hidden = coreOnly ? count : [...disabled].filter((id) => id !== 'core').length;
   status.textContent = !ready
     ? '打开知识库后可调整扩展开关'
-    : (coreOnly ? `精简模式已开启：命令面板里已收起 ${count} 组扩展入口` : `命令面板里显示全部 ${count} 组扩展入口`);
+    : (coreOnly
+      ? `精简模式已开启：命令面板里已收起 ${count} 组扩展入口`
+      : (hidden ? `命令面板里显示 ${Math.max(0, count - hidden)}/${count} 组扩展入口` : `命令面板里显示全部 ${count} 组扩展入口`));
   panel.appendChild(status);
   el.appendChild(panel);
 }
