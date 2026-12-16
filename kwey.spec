@@ -16,6 +16,7 @@ console=False（窗口化）时没有控制台，main.py 会把 stdout/stderr �
 %LOCALAPPDATA%\\Kwey\\logs\\kwey.log；调试构建可设环境变量 KWEY_CONSOLE=1。
 """
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -61,7 +62,10 @@ else:
     # Linux 桌面依赖系统 WebKitGTK/GTK（python3-gi）；缺失时 main.py 自动回退浏览器模式
     hiddenimports += ["webview.platforms.gtk", "webview.platforms.qt"]
 
-datas = [("static", "static")]
+# 发布面收窄：build.py 设 KWEY_STATIC_PKG 时用压缩 bundle 的 static 副本
+# （js 已 minify、演示页已剔除）；未设置（开发调试）则原样带源码 static。
+_static_src = os.environ.get("KWEY_STATIC_PKG") or "static"
+datas = [(_static_src, "static")]
 # sqlite_vec.load() 按包内相对路径找 vec0.dll，必须原样带进包
 datas += collect_data_files("sqlite_vec", includes=["*.dll"])
 # RapidOCR 的 PP-OCRv3 检测/识别/方向分类 ONNX 模型与 config.yaml（约 13MB），
@@ -88,6 +92,20 @@ excludes = [
     "weasyprint",
     "test",
 ]
+
+# 原生编译模块（tools/build_native.py 产出的 manifest）：对应 .py 不进 PYZ 字节码，
+# 改由 _internal 下的 .pyd 原生扩展提供——反编译成本大幅上升。pyd 缺失时不排除
+# （避免运行期 ImportError），保持字节码回退。
+_native_manifest = Path("build/native/manifest.json")
+if _native_manifest.is_file():
+    _native = json.loads(_native_manifest.read_text(encoding="utf-8"))
+    for _entry in _native.get("modules", []):
+        _pyd = Path(_entry["file"])
+        if not _pyd.is_file():
+            print(f"[spec] 原生模块缺失，回退字节码: {_entry['module']}")
+            continue
+        excludes.append(_entry["module"])
+        binaries.append((str(_pyd), _entry["dest"]))
 
 a = Analysis(
     ["main.py"],

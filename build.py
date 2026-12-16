@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -114,6 +115,65 @@ def make_zip(folder: Path, target: Path) -> Path:
             total += path.stat().st_size
     print(f"[build] zip: {target} ({target.stat().st_size / 1024 / 1024:.1f} MB, 源 {total / 1024 / 1024:.1f} MB)")
     return target
+
+
+# ---------------------------------------------------------------- 打包面收窄
+# 发布包里不再带前端源码与开发演示页：js 用 esbuild --prod（minify + 代码分块、
+# 无 source map）的产物替换；static 下的开发演示页剔除。失败时自动退回源码
+# static（开发调试不受影响），只在日志里提示。
+STATIC_PKG_EXCLUDES = shutil.ignore_patterns(
+    "js",                # 用压缩 bundle 替换
+    "leibox-preview.html",  # 组件演示页，运行时不需要
+    ".dev", ".proto",
+)
+
+
+def build_frontend_prod() -> bool:
+    node = shutil.which("node") or shutil.which("node.exe")
+    if not node:
+        print("[build] 未找到 node，跳过前端压缩（发布包将携带 static/js 源码）")
+        return False
+    result = subprocess.run([node, "tools/frontend-build.mjs", "--prod"], cwd=ROOT)
+    return result.returncode == 0
+
+
+def prepare_static_pkg() -> Path | None:
+    """生成发布用 static 副本（js=压缩 bundle，剔除演示页），失败返回 None 走源码。"""
+    src = ROOT / "static"
+    stage = ROOT / "build" / "static-pkg"
+    js_stage = stage / "js"
+    if js_stage.exists():
+        # 上轮产物可能是全量源码/旧 chunk，整目录改名换新，避免残留明文 js
+        trash = ROOT / "build" / f"static-pkg-js-old-{int(time.time())}"
+        try:
+            os.replace(js_stage, trash)
+        except OSError as exc:
+            print(f"[build] 无法重置前端打包目录，退回源码 static：{exc}")
+            return None
+    if not build_frontend_prod():
+        return None
+    bundled = ROOT / "build" / "frontend-prod"
+    if not bundled.is_dir() or not (bundled / "app.js").is_file():
+        print("[build] 前端压缩产物不完整，退回源码 static")
+        return None
+    shutil.copytree(src, stage, ignore=STATIC_PKG_EXCLUDES, dirs_exist_ok=True)
+    shutil.copytree(bundled, js_stage)
+    n = sum(1 for _ in js_stage.rglob("*") if _.is_file())
+    print(f"[build] 发布面收窄：static/js 用压缩 bundle 替换（{n} 个文件），演示页已剔除")
+    return stage
+
+
+def run_native_build() -> bool:
+    """关键 Python 模块编译为原生扩展（Nuitka/Cython，见 tools/build_native.py）。
+
+    可选步骤：工具链缺失时仅提示，不阻断打包（对应模块仍以字节码随包）。
+    """
+    script = ROOT / "tools" / "build_native.py"
+    if not script.is_file():
+        return False
+    result = subprocess.run([sys.executable, str(script)], cwd=ROOT)
+    return result.returncode == 0
+
 
 
 def resolve_sign_key(cli_key: str = "") -> Path | None:
@@ -230,6 +290,11 @@ def main() -> int:
     if not args.skip_build:
         env = dict(os.environ)
         env["KWEY_CONSOLE"] = "1" if args.console else "0"
+        # 可选增强（失败自动降级）：前端压缩 bundle、关键模块原生编译
+        run_native_build()
+        static_pkg = prepare_static_pkg()
+        if static_pkg:
+            env["KWEY_STATIC_PKG"] = str(static_pkg)
         cmd = [
             sys.executable, "-m", "PyInstaller", "kwey.spec",
             "--noconfirm", "--distpath", args.dist, "--workpath", "build",

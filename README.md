@@ -197,6 +197,7 @@ python build.py --sign-key release-signing.key   # 显式指定发布签名私�
 ```
 
 - **平台标签**：Windows `win64`（zip）、Linux `linux-x64` / `linux-arm64`（tar.gz）、macOS `macos-arm64` / `macos-x64`（tar.gz）；tar.gz 保留主程序 `Kwey` 的 0755 可执行位。
+- **发布面收窄（提高逆向成本）**：`build.py` 打包时自动做两件事（任一失败自动回退、不阻断）——① `node tools/frontend-build.mjs --prod` 产出 minify + 代码分块、无 source map 的 bundle（90 个模块 → 约 14 个文件），替换包内 `static/js`，并剔除 `leibox-preview.html` 等开发演示页；② `python tools/build_native.py`（需 `pip install nuitka`，Windows 无 MSVC/SDK 时自动用 zig 后端）把信任根与签名（`update_trust` / `update_sign`）和核心算法（`wikilink` / `linkgraph` / `store_model`）编译为原生 `.pyd` 放进 `_internal/app/...`，这些模块不再以字节码存在于 PYZ，`pyinstxtractor` 抽不到对应源逻辑。开发调试仍直载 `static/js` 源码，不受影响。
 - **跨平台运行**：`--server`（纯服务模式）是跨平台核心路径，三端源码与冻结包都可直接用；桌面模式依赖 pywebview（Linux 需系统 GTK3 + WebKitGTK，如 `python3-gi` / `gir1.2-webkit2-4.1`；macOS 用系统 WKWebView），缺失时自动降级为浏览器模式，`--server` 不受影响。
 - **签名发布与更新验签**：`build.py` 找到私钥（`--sign-key` > `KWEY_SIGN_KEY` > 仓库根 `release-signing.key`）会生成 `release/SHA256SUMS` 与 `release/SHA256SUMS.sig`（Ed25519，纯 Python 实现零依赖）；更新器 `GET /api/update/check` 必须读到这两个文件并用 `app/update_trust.py` 公钥验签，通过后才返回下载链接与产物 SHA-256，缺签名/验签失败/哈希条目不匹配一律返回 `ok=false, has_update=false, verification=missing|failed` 拒绝提示下载。密钥生成/轮换与发布检查单见 [`docs/RELEASE-SIGNING.md`](./docs/RELEASE-SIGNING.md)。
 - **CI 跨平台产物**：`.github/workflows/ci.yml` 的 `build` job 在 `workflow_dispatch` / `v*` tag 时为 Ubuntu 与 macOS 打包、跑 `--server` 冒烟并以 artifact 上传（配置 `KWEY_SIGN_KEY` secret 时自动写入私钥并签名）；Windows 安装包仍在本地/Windows runner 用 `build.py --installer` 生成。
