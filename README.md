@@ -7,6 +7,21 @@
 
 ---
 
+## 定位与协作
+
+- **独立桌面软件**：本地优先、文件为源、Agent 原生的个人知识库；磁盘 Markdown 是唯一事实源，索引可整库重建。
+- **Verbot Harness 的知识侧组件**：Verbot 通过 MCP 接入 Kwey 的 **5 个知识工具**（搜索 / 笔记读取 / 写入 / 新建 / 追加），与 DayMind 日程工具一起构成「知识检索 → 任务执行 → 日程落地」的跨应用闭环。
+- **外部 Agent 入口**：同时提供 stdio 与 Streamable HTTP 两种 MCP 传输，共 **29 个 MCP 工具**（笔记 CRUD、视图、历史回滚、体检、回收站、审计等），令牌按 read / write / admin 三档鉴权。
+
+### 当前状态（2026-12-20）
+
+- 版本 `0.5.6`；`app/` 149 个 Python 模块，`static/js/` 84 个自有 ES Module，REST 路由 49 个文件。
+- `tests/` 96 个测试文件、1350 个测试函数（含 `fast` / `full` / `e2e` / `perf` 分层入口）。
+- 打包：PyInstaller onedir + Inno Setup 安装包；`sqlite-vec` 与 ONNX `bge-small-zh-v1.5`（24MB）随包分发，离线语义检索开箱可用。
+- 已知限制与取舍见文末「已知限制 / 未实现」。
+
+---
+
 ## 功能清单
 
 ### 基础能力（P0，13 项）
@@ -44,7 +59,7 @@
 
 | 卡 | 能力 | 入口 |
 |---|---|---|
-| M2-1 | **MCP Server**（stdio JSON-RPC 2.0） | `python kwey_mcp.py --vault "<vault>"`；9 个 tools（search/read/create/write/delete/link/tags/graph.query/organize）+ notes as resources；零新依赖，未装 `mcp` SDK 也可跑 |
+| M2-1 | **MCP Server**（stdio JSON-RPC 2.0） | `python kwey_mcp.py --vault "<vault>"`；初版 9 个 tools（search/read/create/write/delete/link/tags/graph.query/organize），现已扩展为 **29 个**（见文末），另附 notes as resources；零新依赖，未装 `mcp` SDK 也可跑 |
 | M2-2 | **Agent REST / SSE + token** | `/api/agent/*` 检索读写、`GET /api/agent/events` SSE、`POST /api/agent/tokens`；`X-Kwey-Token` 或 `Authorization: Bearer`，角色 read / write / admin；首次引导 `POST /api/agent/bootstrap` |
 | M2-3 | **Provider + 结构化 ops + diff 确认** | `.kwey/provider.json`（openai 兼容 / 自定义 HTTP，标准库 urllib）；`/api/agent/organize/preview` 只算 diff 不落盘，`/api/agent/organize/apply` 必须 `confirm=true` 才走统一写路径；UI 命令「整理当前笔记（diff 确认）」 |
 | M2-4 | **git 快照时间线 / 回滚** | `/api/history/status|log|show|rollback`；写路径自动 commit（默认关闭，设置页开启）；回滚前自动提交留存当前版本，回放后重索引并广播 |
