@@ -107,9 +107,87 @@ def test_max_steps_bound(vault, monkeypatch):
 
     monkeypatch.setattr(AgentProvider, "chat", fake)
     events = list(kernel.run_chat(USER, vault=vault))
+    assert kernel.MAX_STEPS == 50
     assert n[0] == kernel.MAX_STEPS
     assert any(e["type"] == "error" and "最大步数" in e["message"] for e in events)
     assert events[-1]["type"] == "done"
+
+
+def test_system_prompt_only_references_existing_tools(vault):
+    """系统提示 / 工作区提示里点名的工具必须真实存在，否则模型照着调用会一直失败。"""
+    import re
+
+    _, name_map = kernel._tools_for_llm()
+    texts = [
+        kernel.SYSTEM_PROMPT,
+        kernel._context_hint(vault, {"path": "欢迎.md", "kind": "note"}),
+        kernel._context_hint(vault, {"path": "notes", "kind": "dir"}),
+    ]
+    for text in texts:
+        for raw in re.findall(r"kwey[._][a-z_]+", text):
+            real = kernel._resolve_tool(raw, name_map)
+            assert real in name_map.values(), f"提示词引用了不存在的工具: {raw}"
+
+
+def test_dotted_tool_name_resolves_and_history_is_sanitized(vault, monkeypatch):
+    seen = []
+
+    def fake(self, messages, tools):
+        seen.append(messages)
+        if len(seen) == 1:
+            return _call("kwey.tree", {}, "dot1")  # 模型直接输出带点真名
+        return _final("完成")
+
+    monkeypatch.setattr(AgentProvider, "chat", fake)
+    events = list(kernel.run_chat(USER, vault=vault))
+    assert events[0]["name"] == "kwey.tree" and events[1]["ok"] is True
+    # 回灌给 Provider 的历史里，assistant.tool_calls 的函数名必须是合法下划线名
+    assistant = [m for m in seen[1] if m.get("role") == "assistant" and m.get("tool_calls")][0]
+    assert assistant["tool_calls"][0]["function"]["name"] == "kwey_tree"
+
+
+def test_legacy_update_alias_writes_note(vault, monkeypatch):
+    _script(
+        monkeypatch,
+        _call("kwey_update", {"path": "欢迎.md", "content": "# 别名改写"}, "u1"),
+        _final("已改写"),
+    )
+    events = list(kernel.run_chat(USER, vault=vault))
+    assert events[1]["name"] == "kwey.write"
+    assert events[1]["ok"] is True
+    assert "# 别名改写" in vault.read_note("欢迎.md")["content"]
+
+
+def test_tool_result_with_yaml_datetime_is_json_safe(vault, monkeypatch):
+    """frontmatter 的 YAML 日期会被解析成 datetime/date：工具结果必须转成可 JSON 数据，不能让整步失败。"""
+    _script(monkeypatch, _call("kwey_read", {"path": "欢迎.md"}, "dt"), _final("读到了"))
+    events = list(kernel.run_chat(USER, vault=vault))
+    assert _types(events) == ["tool_call", "tool_result", "message", "done"]
+    res = events[1]
+    assert res["ok"] is True
+    assert res["data"]["frontmatter"]["created"].startswith("2026-11-12T10:00:00")
+    json.dumps(events[1], ensure_ascii=False)  # 事件帧可序列化
+    done = events[-1]
+    tool_msgs = [m for m in done["messages"] if m.get("role") == "tool"]
+    assert json.loads(tool_msgs[-1]["content"])["code"] == 0
+
+
+def test_tool_arguments_coerced_before_validation(vault, monkeypatch):
+    """模型把数字写成字符串 / 整数字段给整数以外的数值时，不因纯类型偏差整步失败。"""
+    _script(
+        monkeypatch,
+        _call("kwey_search", {"query": "欢迎", "limit": "5", "mode": "fts"}, "a1"),
+        _call("kwey_read", {"path": "欢迎.md", "max_chars": "12", "offset": 0.0}, "a2"),
+        _final("好了"),
+    )
+    events = list(kernel.run_chat(USER, vault=vault))
+    results = [e for e in events if e["type"] == "tool_result"]
+    assert [r["ok"] for r in results] == [True, True]
+    assert len(results[1]["data"]["content"]) == 12
+    # 事件里展示的是纠正后的真实参数
+    calls = [e for e in events if e["type"] == "tool_call"]
+    assert calls[0]["arguments"]["limit"] == 5
+    assert calls[1]["arguments"]["max_chars"] == 12
 
 
 # ---------------------------------------------------------------- confirm 拦截 / resume

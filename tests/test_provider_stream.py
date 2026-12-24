@@ -208,6 +208,27 @@ def test_stream_chat_assembles_tool_call_fragments(tmp_path):
     ]
 
 
+def test_stream_chat_tool_call_without_index_merges_fragments(tmp_path):
+    """个别兼容网关流式 tool_calls 不带 index：参数分片应续写同一调用，而不是拆成残废调用。"""
+    frames = [
+        _sse({"choices": [{"delta": {"tool_calls": [{
+            "id": "c9",
+            "function": {"name": "kwey_read", "arguments": '{"path":'},
+        }]}}]}),
+        _sse({"choices": [{"delta": {"tool_calls": [{
+            "function": {"arguments": '"欢迎.md"}'},
+        }]}}]}),
+        b"data: [DONE]\n\n",
+    ]
+    with _stub(frames=frames) as (_state, endpoint):
+        provider = _make_provider(tmp_path, endpoint)
+        events = list(provider.stream_chat([{"role": "user", "content": "x"}]))
+    final = events[-1]["message"]
+    assert final["tool_calls"] == [
+        {"id": "c9", "name": "kwey_read", "arguments": {"path": "欢迎.md"}}
+    ]
+
+
 # ---------------------------------------------------------------- 自动降级
 def test_stream_rejected_400_falls_back_silently(tmp_path):
     with _stub(mode="reject_stream") as (state, endpoint):

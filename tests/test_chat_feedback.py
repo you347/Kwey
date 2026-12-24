@@ -186,7 +186,7 @@ def test_context_hint_note_and_dir(vault):
     note = _context_hint(vault, {"path": "notes/读书/2026计划.md", "kind": "note"})
     assert "notes/读书/2026计划.md" in note
     assert "所在目录：notes/读书/" in note
-    assert "kwey.read" in note
+    assert "kwey_read" in note
 
     folder = _context_hint(vault, {"path": "notes/读书", "kind": "dir"})
     assert "文件夹「notes/读书/」" in folder
@@ -264,7 +264,7 @@ def test_context_hint_note_and_dir(vault):
     note = _context_hint(vault, {"path": "notes/读书/2026计划.md", "kind": "note"})
     assert "notes/读书/2026计划.md" in note
     assert "所在目录：notes/读书/" in note
-    assert "kwey.read" in note
+    assert "kwey_read" in note
 
     folder = _context_hint(vault, {"path": "notes/读书", "kind": "dir"})
     assert "文件夹「notes/读书/」" in folder

@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date, datetime, time
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.agent import registry
@@ -36,7 +38,7 @@ BUILTIN_ACTOR = {
     "kind": "agent",
     "origin": "builtin",
 }
-MAX_STEPS = 8
+MAX_STEPS = 50
 
 # 危险 / 结构性操作：必须经 UI 用户确认，内核绝不自动放行。
 CONFIRM_TOOLS = {
@@ -53,8 +55,8 @@ SYSTEM_PROMPT = (
     "约定：路径一律 vault 相对正斜杠；写操作走统一写路径，删除进回收站可恢复。"
     "回滚、永久删除、整理应用、删目录属危险操作，系统会要求用户确认，你无需也不得自行确认。"
     "先用搜索 / 阅读了解现状再动手；一次只做用户要求的变更；完成后用简洁中文总结结果。"
-    "用户说「打开 / 看看 / 展示 / 定位」某个笔记或目录时，调用 kwey.open 让界面呈现，"
-    "不要用 kwey.read 把正文复述给用户；只有用户明确要求总结、解释或改写内容时才输出正文摘录。"
+    "用户说「打开 / 看看 / 展示 / 定位」某个笔记或目录时，调用 kwey_open 让界面呈现，"
+    "不要用 kwey_read 把正文复述给用户；只有用户明确要求总结、解释或改写内容时才输出正文摘录。"
     "所有操作尽量落到界面（打开笔记、定位目录、刷新列表），回复保持一两句话，不复述工具返回的全文。"
 )
 
@@ -62,6 +64,67 @@ SYSTEM_PROMPT = (
 # ---------------------------------------------------------------- 工具名净化
 def _llm_name(name: str) -> str:
     return name.replace(".", "_")
+
+
+# 旧版系统提示曾把改写工具写成 kwey.update（真实工具是 kwey.write）；
+# 模型被旧提示 / 历史习惯带偏时仍映射到写工具，避免整轮无谓失败。
+_LEGACY_TOOL_ALIASES = {"kwey_update": "kwey.write"}
+
+
+def _resolve_tool(name: str, name_map: Dict[str, str]) -> str:
+    """LLM 返回的工具名 → 契约真名。兼容下划线名、带点的真名、首尾空白与旧别名。"""
+    raw = (name or "").strip()
+    if raw in name_map:
+        return name_map[raw]
+    alias = _LEGACY_TOOL_ALIASES.get(raw)
+    if alias:
+        return alias
+    if raw in name_map.values():
+        return raw
+    # 模型直接复用系统提示里的带点写法（kwey.search / kwey.graph.query 等）
+    sanitized = _llm_name(raw)
+    if sanitized in name_map:
+        return name_map[sanitized]
+    return raw
+
+
+def _coerce_args(schema: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
+    """按 input_schema 轻度纠正 LLM 常见的参数类型偏差（字符串数字 / 布尔 / 单值数组）。
+
+    只做无损或语义明确的转换，不做范围裁剪：转换后仍交给 registry 统一校验，
+    不合法时照常以 400 错误回灌给模型；未知键与 None 原样保留（校验层已放行）。
+    """
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict) or not props:
+        return args
+    out = dict(args)
+    for key, spec in props.items():
+        if key not in out or not isinstance(spec, dict):
+            continue
+        val = out[key]
+        if val is None or isinstance(val, bool):
+            continue
+        types = spec.get("type")
+        type_list = types if isinstance(types, list) else [types]
+        if isinstance(val, str):
+            text = val.strip()
+            if "integer" in type_list and text and text.lstrip("+-").isdigit():
+                out[key] = int(text)
+            elif "number" in type_list:
+                try:
+                    out[key] = float(text)
+                except ValueError:
+                    pass
+            elif "boolean" in type_list and text.lower() in ("true", "false", "yes", "no"):
+                out[key] = text.lower() in ("true", "yes")
+            elif "array" in type_list and (spec.get("items") or {}).get("type") == "string":
+                # 单标签 / 单个候选词写成字符串而不是数组
+                out[key] = [text] if text else []
+        elif isinstance(val, float) and "integer" in type_list and val.is_integer():
+            out[key] = int(val)
+        elif isinstance(val, int) and "array" in type_list and (spec.get("items") or {}).get("type") == "string":
+            out[key] = [str(val)]
+    return out
 
 
 def _tools_for_llm() -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
@@ -93,7 +156,9 @@ def _wire_assistant(norm: Dict[str, Any]) -> Dict[str, Any]:
                 "id": c["id"],
                 "type": "function",
                 "function": {
-                    "name": c["name"],
+                    # 写回历史的函数名必须是合法 OpenAI 名（字母数字下划线），
+                    # 模型若直接用了带点真名（kwey.search），这里统一净化回 kwey_search。
+                    "name": _llm_name(c["name"]),
                     "arguments": json.dumps(c["arguments"], ensure_ascii=False),
                 },
             }
@@ -135,12 +200,34 @@ def _last_pending(msgs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return []
 
 
+def _json_safe(value: Any) -> Any:
+    """工具结果 → 可 JSON 序列化的纯数据。
+
+    frontmatter 经 YAML 解析后，未加引号的日期（created / updated / date 等）会变成
+    datetime / date 对象；直接 json.dumps 会让整个工具步骤抛 TypeError，对话中断。
+    这里统一把日期转 ISO 字符串、Path 转 str，未知对象兜底 str()。
+    """
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    return str(value)
+
+
 def _tool_message(call_id: str, ok: bool, data: Any = None, error: str = "") -> Dict[str, Any]:
     payload = {"code": 0 if ok else 1, "data": data if ok else None, "message": "ok" if ok else error}
     return {
         "role": "tool",
         "tool_call_id": call_id,
-        "content": json.dumps(payload, ensure_ascii=False),
+        "content": json.dumps(payload, ensure_ascii=False, default=str),
     }
 
 
@@ -165,7 +252,7 @@ def _context_hint(vault: Optional[VaultService], context: Optional[Dict[str, Any
         return (
             f"【当前工作区】用户正在查看文件夹「{rel}/」。"
             "用户说「这里 / 这个文件夹 / 这些笔记」时默认指该目录；"
-            f"检索先用 kwey.search 的 path:{rel} 操作符限定范围，新建笔记默认放这里。"
+            f"检索先用 kwey_search 的 path:{rel} 操作符限定范围，新建笔记默认放这里。"
         )
     if target.is_file():
         parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
@@ -173,7 +260,7 @@ def _context_hint(vault: Optional[VaultService], context: Optional[Dict[str, Any
         return (
             f"【当前工作区】用户正在查看笔记「{rel}」{where}。"
             "用户说「这个 / 这篇 / 这里 / 当前文件」时默认指它；"
-            "需要正文先用 kwey.read 读它，改写走 kwey.update / kwey.append，不要反问路径。"
+            "需要正文先用 kwey_read 读它，改写走 kwey_write / kwey_append，不要反问路径。"
         )
     return ""
 
@@ -321,19 +408,21 @@ def run_chat(
     service = vault if vault is not None else deps.require_vault()
     provider = AgentProvider(service.paths.ensure_root())
     tools, name_map = _tools_for_llm()
+    tool_schemas = {t["name"]: t["input_schema"] for t in registry.contract()["tools"]}
     msgs = _ensure_system(messages, service, context)
     # 每轮对话是一个真实批次；未显式给 run_id 时生成内部批次号（不是身份）。
     actor = dict(BUILTIN_ACTOR)
     actor["run_id"] = run_id or f"chat:{uuid.uuid4().hex[:12]}"
 
     def execute(call: Dict[str, Any], force_confirm: bool = False) -> Iterator[Dict[str, Any]]:
-        real = name_map.get(call["name"], call["name"])
-        args = dict(call["arguments"])
+        real = _resolve_tool(call["name"], name_map)
+        raw_args = call["arguments"] if isinstance(call["arguments"], dict) else {}
+        args = _coerce_args(tool_schemas.get(real, {}), dict(raw_args))
         if force_confirm:
             args["confirm"] = True
         yield {"type": "tool_call", "id": call["id"], "name": real, "arguments": args}
         try:
-            data = registry.invoke(real, args, vault=service, actor=actor)
+            data = _json_safe(registry.invoke(real, args, vault=service, actor=actor))
             ok, error = True, ""
         except Exception as exc:  # noqa: BLE001 业务/契约异常回灌给模型，不中断对话
             data, ok, error = None, False, str(getattr(exc, "detail", None) or getattr(exc, "message", None) or exc)
@@ -357,19 +446,21 @@ def run_chat(
         pending = _last_pending(msgs)
         if pending:
             for call in pending:
-                real = name_map.get(call["name"], call["name"])
+                real = _resolve_tool(call["name"], name_map)
+                raw_call_args = call["arguments"] if isinstance(call["arguments"], dict) else {}
+                call_args = _coerce_args(tool_schemas.get(real, {}), dict(raw_call_args))
                 if real in CONFIRM_TOOLS:
                     yield {
                         "type": "confirm_required",
                         "id": call["id"],
                         "name": real,
-                        "arguments": call["arguments"],
+                        "arguments": call_args,
                         "reason": "危险操作需要用户确认",
                     }
                     yield {
                         "type": "done",
                         "messages": msgs,
-                        "pending": {"id": call["id"], "name": real, "arguments": call["arguments"]},
+                        "pending": {"id": call["id"], "name": real, "arguments": call_args},
                     }
                     return
                 yield from execute(call)

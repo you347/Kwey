@@ -151,7 +151,12 @@ def _accumulate_tool_calls(
             continue
         index = chunk.get("index")
         if not isinstance(index, int) or isinstance(index, bool):
-            index = len(calls)
+            # 少数兼容网关流式 tool_calls 不带 index：带新 id 视为新调用，
+            # 否则续写最近一个调用（避免把同一次调用的参数分片拆成多个残废调用）。
+            if chunk.get("id") or not calls:
+                index = len(calls)
+            else:
+                index = max(calls)
         entry = calls.setdefault(
             index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}}
         )
